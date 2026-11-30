@@ -11,7 +11,11 @@ permissions:
 
 jobs:
   conformance:
-    name: Build and test
+    name: Conformance (Buf ${{ matrix.buf-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        buf-version: ["1.50.0", "1.75.0"]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -28,7 +32,7 @@ jobs:
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1
         with:
           setup_only: true
-          version: "1.50.0"
+          version: ${{ matrix.buf-version }}
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm codegen
       - run: pnpm typecheck
@@ -38,3 +42,15 @@ jobs:
         env:
           REGISTRY_TEST_IMAGE: registry-server-conformance
       - run: pnpm pack --dry-run
+
+  build-and-test:
+    name: Build and test
+    if: ${{ always() }}
+    needs: conformance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all conformance jobs to pass
+        env:
+          CONFORMANCE_RESULT: ${{ needs.conformance.result }}
+        run: test "$CONFORMANCE_RESULT" = success

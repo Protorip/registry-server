@@ -1,4 +1,4 @@
-FROM bufbuild/buf:1.50.0 AS buf
+FROM bufbuild/buf:1.75.0 AS buf
 FROM oven/bun:1.4.5-slim AS bun-runtime
 FROM node:24-bookworm-slim AS build
 WORKDIR /registry
