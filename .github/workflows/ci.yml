@@ -15,17 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - buf-version: "1.32.0"
-            legacy: true
-          - buf-version: "1.36.0"
-            legacy: true
-          - buf-version: "1.46.0"
-            legacy: true
-          - buf-version: "1.50.0"
-            legacy: false
-          - buf-version: "1.75.0"
-            legacy: false
+        buf-version: ["1.32.0", "1.36.0", "1.46.0", "1.50.0", "1.75.0"]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -57,22 +47,23 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm codegen
       - run: pnpm typecheck
-      - name: Verify older CLI workflows
-        if: matrix.legacy
-        run: |
-          pnpm build
-          pnpm exec tsc -p tsconfig.test.json
-          pnpm exec vitest run e2e/legacy-cli.test.ts
-      - if: '!matrix.legacy'
-        run: docker build -t registry-server-conformance .
-      - if: '!matrix.legacy'
-        run: pnpm test
-      - if: '!matrix.legacy'
-        run: pnpm test-e2e
+      - name: Run conformance
         env:
-          REGISTRY_TEST_IMAGE: registry-server-conformance
-      - if: '!matrix.legacy'
-        run: pnpm pack --dry-run
+          BUF_VERSION: ${{ matrix.buf-version }}
+        run: |
+          case "$BUF_VERSION" in
+            1.32.0|1.36.0|1.46.0)
+              pnpm build
+              pnpm exec tsc -p tsconfig.test.json
+              pnpm exec vitest run e2e/legacy-cli.test.ts
+              ;;
+            *)
+              docker build -t registry-server-conformance .
+              pnpm test
+              REGISTRY_TEST_IMAGE=registry-server-conformance pnpm test-e2e
+              pnpm pack --dry-run
+              ;;
+          esac
 
   build-and-test:
     name: Build and test
