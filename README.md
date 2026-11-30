@@ -14,7 +14,7 @@ You can deploy the registry as a self-contained Docker image, run the server dir
 
 ## Compatibility
 
-Protorip Registry Server implements the BSR protocol for core Buf CLI workflows. The automated [conformance suite](#tests) verifies login, module push and pull, label management, schema export, dependency resolution, and breaking-change checks against remote schemas. The suite also verifies runtime and storage parity.
+Protorip Registry Server supports Buf CLI **1.32.0 through 1.75.0** for core registry workflows. The automated [conformance suite](#tests) verifies login, module push and pull, label management, schema export, dependency resolution, and breaking-change checks against remote schemas. The suite also verifies runtime and storage parity.
 
 If you want a managed registry with public module mirrors, remote plugins, and automatically generated schema docs, see [protos.rip](https://protos.rip).
 
@@ -84,6 +84,7 @@ tls:
   use: "false"
 EOF
 
+# Requires Buf 1.46.0 or later.
 BUF_CONFIG_DIR=.tmp-buf BUF_TOKEN="${REGISTRY_TOKEN}@127.0.0.1:8080" \
   buf registry whoami 127.0.0.1:8080
 
@@ -155,6 +156,7 @@ Set `BUF_TOKEN` for your registry's HTTPS hostname (or run `buf registry login <
 ```sh
 REGISTRY_HOST=registry.example.com
 export BUF_TOKEN="${REGISTRY_TOKEN}@${REGISTRY_HOST}"
+# Requires Buf 1.46.0 or later.
 buf registry whoami "$REGISTRY_HOST"
 buf registry module create "$REGISTRY_HOST/team/widgets"
 ```

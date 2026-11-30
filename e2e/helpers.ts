@@ -16,7 +16,7 @@ import {
 import { sqlite } from "@protorip/registry-server/node";
 
 const exec = promisify(execFile);
-const admin = "psr_test-admin-secret";
+export const operator = "psr_test-admin-secret";
 export const reader = "psr_test-reader-secret";
 export const writer = "psr_test-writer-secret";
 export const serverEntrypoint = new URL("../dist/server.js", import.meta.url).pathname;
@@ -49,7 +49,7 @@ export async function startRegistry(
   const dbPath = join(root, "registry.db");
   const rootDir = join(root, "blobs");
   const tokens: StaticTokenEntry[] = [
-    { name: "operator", plain: admin },
+    { name: "operator", plain: operator },
     { name: "reader", plain: reader, role: "read" },
     { name: "writer", plain: writer, role: "write", scopes: ["example"] },
   ];
@@ -223,7 +223,7 @@ export async function startRegistry(
     host,
     buf(
       args: string[],
-      { cwd = root, token = mode === "static" ? admin : "", input }: BufOptions = {},
+      { cwd = root, token = mode === "static" ? operator : "", input }: BufOptions = {},
     ) {
       const command = exec("buf", args, {
         cwd,
