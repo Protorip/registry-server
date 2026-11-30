@@ -55,7 +55,7 @@ Follow the [code of conduct](CODE_OF_CONDUCT.md) when participating in the proje
 
 Add a changeset with `pnpm exec changeset` when a change affects npm or Docker users. On `main`, Changesets opens or updates a version PR with the package version and changelog. Review and merge that PR.
 
-1. Push a `vX.Y.Z` tag on the release commit. The **Release** workflow automatically builds from that tag and stages the package on npm. For an existing tag, run **Release** from `main` with its version and the `stage` phase.
+1. Merging the version PR triggers **Release** to tag the versioned commit and stage the package on npm. To stage a version that was already merged, run **Release** from `main` with the version and the `stage` phase.
 2. On npmjs.com, open **Staged Packages**, review the package, and approve it with 2FA.
 3. Run **Release** from `main` again with the same version and the `finalize` phase. Once that version is live on npm as `latest`, the workflow builds from the release tag, pushes the version, major.minor, and `latest` image tags to GHCR, and drafts a GitHub Release.
 
