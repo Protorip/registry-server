@@ -15,7 +15,7 @@ Prerequisites:
 - Node.js 24 or later
 - Bun 1.4.5 or later
 - `pnpm`
-- `buf` CLI (matching `v1.50.0` in CI)
+- `buf` CLI 1.50.0 or 1.75.0 to run the full conformance suite locally
 - `openssl` (used by local TLS conformance tests)
 - Docker (optional, for running the container conformance matrix)
 
