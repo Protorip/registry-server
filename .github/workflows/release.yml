@@ -3,6 +3,14 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      phase:
+        description: "Stage the npm package or finalize after npm approval"
+        type: choice
+        required: true
+        default: stage
+        options:
+          - stage
+          - finalize
       version:
         description: "Package version to release, for example 0.1.0"
         required: true
@@ -29,41 +37,59 @@ jobs:
         with:
           persist-credentials: false
       - id: version
-        name: Match the requested version and tag the release commit
+        name: Validate the release phase
         env:
+          RELEASE_PHASE: ${{ inputs.phase }}
           RELEASE_VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          VERSION=$(node -p 'require("./package.json").version')
-          if [[ ! "$VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ || "$RELEASE_VERSION" != "$VERSION" ]]; then
-            echo "Expected stable package version $VERSION."
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+            echo "Expected a stable package version."
             exit 1
           fi
-          if ! grep -Fxq "## $VERSION" CHANGELOG.md; then
-            echo "Missing changelog entry for $VERSION."
-            exit 1
-          fi
-          TAG="v$VERSION"
+          TAG="v$RELEASE_VERSION"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "GitHub Release $TAG already exists."
             exit 1
           fi
           TAG_REF=$(git ls-remote --refs origin "refs/tags/$TAG")
-          if [[ -n "$TAG_REF" && "${TAG_REF%%$'\t'*}" != "$GITHUB_SHA" ]]; then
-            echo "Tag $TAG already points to another commit."
-            exit 1
-          fi
-          if [[ -z "$TAG_REF" ]]; then
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          if [[ "$RELEASE_PHASE" == stage ]]; then
+            VERSION=$(node -p 'require("./package.json").version')
+            if [[ "$RELEASE_VERSION" != "$VERSION" ]]; then
+              echo "Expected package version $VERSION."
+              exit 1
+            fi
+            if ! grep -Fxq "## $VERSION" CHANGELOG.md; then
+              echo "Missing changelog entry for $VERSION."
+              exit 1
+            fi
+            if [[ -n "$TAG_REF" && "${TAG_REF%%$'\t'*}" != "$GITHUB_SHA" ]]; then
+              echo "Tag $TAG already points to another commit."
+              exit 1
+            fi
+            if [[ -z "$TAG_REF" ]]; then
+              gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+            fi
+          else
+            if [[ -z "$TAG_REF" ]]; then
+              echo "Stage $TAG before finalizing it."
+              exit 1
+            fi
+            if ! curl --fail --silent --show-error --retry 3 \
+              https://registry.npmjs.org/@protorip%2fregistry-server/latest | \
+              jq -e --arg version "$RELEASE_VERSION" '.version == $version' > /dev/null; then
+              echo "Approve $TAG on npm and verify it is the latest version before finalizing."
+              exit 1
+            fi
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
   npm:
     needs: validate
-    name: Publish npm package
+    name: Stage npm package
     environment: npm-publish
-    if: github.repository == 'Protorip/registry-server'
+    if: inputs.phase == 'stage'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -75,7 +101,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -92,15 +117,13 @@ jobs:
       - run: pnpm test-e2e
       - run: pnpm build
       - run: pnpm pack --dry-run
-      - name: Publish @protorip/registry-server
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: pnpm exec changeset publish --no-git-tag
+      - name: Stage @protorip/registry-server on npm
+        run: pnpm dlx npm@11.15.0 stage publish --access public
 
   docker:
-    needs: [validate, npm]
+    needs: validate
     name: Publish Docker image
-    if: github.repository == 'Protorip/registry-server'
+    if: inputs.phase == 'finalize'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -110,6 +133,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ needs.validate.outputs.tag }}
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
@@ -144,6 +169,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: refs/tags/${{ needs.validate.outputs.tag }}
           persist-credentials: false
       - name: Draft release notes
         env:

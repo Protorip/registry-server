@@ -53,6 +53,10 @@ Follow the [code of conduct](CODE_OF_CONDUCT.md) when participating in the proje
 
 ## Release process
 
-Add a changeset with `pnpm exec changeset` when a change affects npm or Docker users. On `main`, Changesets opens or updates a version PR with the package version and changelog. Review and merge that PR, then run **Release** from `main` with the new version.
+Add a changeset with `pnpm exec changeset` when a change affects npm or Docker users. On `main`, Changesets opens or updates a version PR with the package version and changelog. Review and merge that PR.
 
-The workflow publishes to npm and pushes the version, major.minor, and `latest` image tags to GHCR. It then drafts a GitHub Release from the version’s changelog entry. Edit the draft to add highlights or upgrade instructions before publishing the notes.
+1. From `main`, run **Release** with the new version and the `stage` phase. The workflow tags the release commit and uploads the package to npm for review.
+2. On npmjs.com, open **Staged Packages**, review the package, and approve it with 2FA.
+3. Run **Release** from `main` again with the same version and the `finalize` phase. Once that version is live on npm as `latest`, the workflow builds from the release tag, pushes the version, major.minor, and `latest` image tags to GHCR, and drafts a GitHub Release.
+
+Edit the draft to add highlights or upgrade instructions before publishing the notes.
