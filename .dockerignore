@@ -1,6 +1,7 @@
 **
 !package.json
 !pnpm-lock.yaml
+!pnpm-workspace.yaml
 !buf.gen.yaml
 !tsconfig.json
 !proto/

@@ -184,9 +184,15 @@ importers:
       '@noble/hashes':
         specifier: ^2.0.1
         version: 2.4.0
+      '@protorip/connect-hono':
+        specifier: ^0.1.0
+        version: 0.1.0(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.17.0))(hono@4.13.19)
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(bun-types@1.4.5)
+      hono:
+        specifier: ^4.13.19
+        version: 4.13.19
       protobufjs:
         specifier: ^8.0.1
         version: 8.8.1
@@ -446,6 +452,16 @@ packages:
 
   '@oxc-project/types@0.156.0':
     resolution: {integrity: sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw==}
+
+  '@protorip/connect-hono@0.1.0':
+    resolution: {integrity: sha512-7YmcxX4N5EaC0OXreNdsaKVfrvskYmQJ1MNg0MX6KVG6CM6hBe3PteZ7qo/ingsAZN5JUBz6VYKBLYX0nsrt7g==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@connectrpc/connect': ^2.0.0
+      hono: ^4.0.0
+    peerDependenciesMeta:
+      hono:
+        optional: true
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     resolution: {integrity: sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A==}
@@ -2106,6 +2122,12 @@ snapshots:
       fastq: 1.20.3
 
   '@oxc-project/types@0.156.0': {}
+
+  '@protorip/connect-hono@0.1.0(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.17.0))(hono@4.13.19)':
+    dependencies:
+      '@connectrpc/connect': 2.3.0(@bufbuild/protobuf@2.17.0)
+    optionalDependencies:
+      hono: 4.13.19
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     optional: true
