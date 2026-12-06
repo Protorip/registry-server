@@ -11,7 +11,8 @@ import {
   type HandlerContext,
   type Interceptor,
 } from "@connectrpc/connect";
-import { createFetchHandler } from "@connectrpc/connect/protocol";
+import { connectMiddleware } from "@protorip/connect-hono";
+import { Hono } from "hono";
 import { createValidator } from "@bufbuild/protovalidate";
 import { createAuth, type Actor } from "./auth.js";
 import type { RegistryConfig, RegistryLogger } from "./config.js";
@@ -130,35 +131,36 @@ export function createRegistryHandler(config: RegistryConfig): {
       interceptors: [intercept],
     });
     registerServices(router, config.database.db, blobs, config, auth.allowPublic, getActor, log);
-    const handlers = new Map(
-      router.handlers.map((handler) => [handler.requestPath, createFetchHandler(handler)]),
-    );
-    const pending = new Set<Promise<Response>>();
+    const pending = new Set<Promise<void>>();
     const blobStore = blobs;
     let closing: Promise<void> | undefined;
+    const app = new Hono();
+    app.use("*", async (c, next) => {
+      if (closing) return c.body(null, 503);
+      const done = Promise.withResolvers<void>();
+      pending.add(done.promise);
+      try {
+        await next();
+      } finally {
+        done.resolve();
+        pending.delete(done.promise);
+      }
+    });
+    app.on(["GET", "HEAD"], "/healthz", (c) => {
+      try {
+        config.database.db.run("SELECT 1");
+      } catch {
+        return c.body(null, 503);
+      }
+      return c.req.method === "GET"
+        ? c.json({ status: "ok" })
+        : c.body(null, 200, { "Content-Type": "application/json" });
+    });
+    app.use("/*", connectMiddleware(router));
+    app.notFound(() => new Response(null, { status: 404 }));
     return {
       async fetch(request) {
-        if (closing) return new Response(null, { status: 503 });
-        const path = new URL(request.url).pathname;
-        if (path === "/healthz" && (request.method === "GET" || request.method === "HEAD")) {
-          try {
-            config.database.db.run("SELECT 1");
-          } catch {
-            return new Response(null, { status: 503 });
-          }
-          return new Response(request.method === "GET" ? '{"status":"ok"}' : null, {
-            headers: { "Content-Type": "application/json" },
-          });
-        }
-        const handler = handlers.get(path);
-        if (!handler) return new Response(null, { status: 404 });
-        const response = handler(request);
-        pending.add(response);
-        try {
-          return await response;
-        } finally {
-          pending.delete(response);
-        }
+        return app.fetch(request);
       },
       close() {
         return (closing ??= Promise.allSettled(pending).then(async () => {
