@@ -6,7 +6,7 @@ inputs:
       - buf/registry/owner/v1
   - directory: proto
 plugins:
-  - local: protoc-gen-es
+  - remote: protos.rip/bufbuild/es:v2.17.0
     out: src/gen
     opt: [target=ts, import_extension=js]
     include_imports: true
