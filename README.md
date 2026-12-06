@@ -18,15 +18,15 @@ Protorip Registry Server supports Buf CLI **1.32.0 through 1.75.0** for core reg
 
 If you want a managed registry with public module mirrors, remote plugins, and automatically generated schema docs, see [protos.rip](https://protos.rip).
 
-| Capability                                                 | Protorip Registry Server                      | [protos.rip](https://protos.rip)                                          | [buf.build](https://buf.build/)                                                                         |
-| ---------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Publish, version, and consume modules                      | Yes                                           | Yes                                                                       | Yes                                                                                                     |
-| Use core public modules such as `googleapis/googleapis`    | Publish dependencies to your registry first   | [Available at matching module paths](https://protos.rip/registry)         | [Available at matching module paths](https://buf.build/googleapis/googleapis)                           |
-| Generate code with remote plugins                          | No hosted plugins                             | Supported                                                                 | Supported                                                                                               |
-| Install generated SDKs from package feeds                  | No                                            | npm, Go                                                                   | [npm, Go, Cargo, CMake, Maven/Gradle, NuGet, Python, Swift](https://buf.build/docs/bsr/generated-sdks/) |
-| Manage organization members and assign module-level roles  | Static token roles with optional owner scopes | [Supported](https://protos.rip/blog/teams-module-roles-and-scoped-tokens) | [Supported](https://buf.build/docs/bsr/admin/roles/)                                                    |
-| Browse modules and automatically generated docs on the web | No                                            | Yes                                                                       | Yes                                                                                                     |
-| Enforce lint and breaking-change rules on the server       | No                                            | No                                                                        | [Enterprise schema checks](https://buf.build/docs/bsr/checks/)                                          |
+| Capability                                                 | Protorip Registry Server                                                | [protos.rip](https://protos.rip)                                          | [buf.build](https://buf.build/)                                                                         |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Publish, version, and consume modules                      | Yes                                                                     | Yes                                                                       | Yes                                                                                                     |
+| Use core public modules such as `googleapis/googleapis`    | [Mirror dependencies into your registry](#mirroring-modules-and-scopes) | [Available at matching module paths](https://protos.rip/registry)         | [Available at matching module paths](https://buf.build/googleapis/googleapis)                           |
+| Generate code with remote plugins                          | No hosted plugins                                                       | Supported                                                                 | Supported                                                                                               |
+| Install generated SDKs from package feeds                  | No                                                                      | npm, Go                                                                   | [npm, Go, Cargo, CMake, Maven/Gradle, NuGet, Python, Swift](https://buf.build/docs/bsr/generated-sdks/) |
+| Manage organization members and assign module-level roles  | Static token roles with optional owner scopes                           | [Supported](https://protos.rip/blog/teams-module-roles-and-scoped-tokens) | [Supported](https://buf.build/docs/bsr/admin/roles/)                                                    |
+| Browse modules and automatically generated docs on the web | No                                                                      | Yes                                                                       | Yes                                                                                                     |
+| Enforce lint and breaking-change rules on the server       | No                                                                      | No                                                                        | [Enterprise schema checks](https://buf.build/docs/bsr/checks/)                                          |
 
 Run one registry process per SQLite file and blob namespace.
 
@@ -93,6 +93,17 @@ BUF_CONFIG_DIR=.tmp-buf BUF_TOKEN="${REGISTRY_TOKEN}@127.0.0.1:8080" \
 ```
 
 To push a module, set its `name` in `buf.yaml` to match the registry host (for example, `127.0.0.1:8080/team/widgets`). See [Buf module configuration](https://buf.build/docs/configuration/v2/buf-yaml/) for `buf.yaml` details.
+
+To seed public dependencies such as `googleapis/googleapis` into your local registry right after startup, run the mirror tool against `protos.rip`:
+
+```sh
+docker run --rm --network host --entrypoint bun \
+  -e BUF_TOKEN="${REGISTRY_TOKEN}@127.0.0.1:8080" \
+  ghcr.io/protorip/registry-server:latest \
+  /registry/dist/tools/mirror.mjs \
+  --from protos.rip/googleapis/googleapis \
+  --to http://127.0.0.1:8080
+```
 
 When you finish evaluating, remove the temporary config, container, and volume:
 
@@ -163,6 +174,75 @@ buf registry module create "$REGISTRY_HOST/team/widgets"
 
 Use the same hostname in your `buf.yaml` module names before running `buf push`. Push dependencies to the same registry before uploading modules that use them.
 
+## Mirroring modules and scopes
+
+Use the mirror tool (`dist/tools/mirror.mjs` or `protorip-registry-mirror`) to copy modules, whole scopes, or `buf.yaml` dependencies (including their transitive dependencies on the same source registry) from any BSR-compatible registry into another registry. Before downloading files, the tool compares each source commit's B5 digest against the target label's current commit and skips unchanged modules.
+
+### Seeding public dependencies
+
+Seed shared dependencies from `protos.rip`, `buf.build`, or another BSR-compatible registry into your server. Pass `--visibility public` if your server sets `ALLOW_PUBLIC_MODULES=true` and you want anonymous reads:
+
+```sh
+docker run --rm --entrypoint bun \
+  -e BUF_TOKEN="${REGISTRY_TOKEN}@registry.example.com" \
+  ghcr.io/protorip/registry-server:latest \
+  /registry/dist/tools/mirror.mjs \
+  --from protos.rip/googleapis/googleapis \
+  --to https://registry.example.com
+```
+
+### Migrating private modules and scopes
+
+Migrate modules, entire scopes, or `buf.yaml` dependencies between `buf.build`, `protos.rip`, and Protorip Registry Server. Credentials resolve per host in this order: `--from-token` / `--to-token`, `BUF_TOKEN` (`token@host,token2@host2`), `.netrc` (`$NETRC`, `~/.netrc`, or `_netrc` on Windows), then unauthenticated.
+
+If you already signed into both registries with `buf registry login`, mount `.netrc` into the container. On Linux, pass `--user "$(id -u):$(id -g)"` with `NETRC=/netrc` if host `0600` file ownership differs from the container's `bun` user:
+
+```sh
+# Mirror an entire scope from buf.build to an internal scope, keeping external deps at their original owner/module.
+docker run --rm --entrypoint bun \
+  -v ~/.netrc:/netrc:ro \
+  -e NETRC=/netrc \
+  --user "$(id -u):$(id -g)" \
+  ghcr.io/protorip/registry-server:latest \
+  /registry/dist/tools/mirror.mjs \
+  --from buf.build/acme \
+  --to https://registry.example.com/internal
+
+# Mirror dependencies listed in buf.yaml and print updated deps: entries.
+docker run --rm --entrypoint bun \
+  -v "$PWD/buf.yaml:/work/buf.yaml:ro" \
+  -e BUF_TOKEN="${BUF_SOURCE_TOKEN}@buf.build,${REGISTRY_TOKEN}@registry.example.com" \
+  ghcr.io/protorip/registry-server:latest \
+  /registry/dist/tools/mirror.mjs \
+  --from-buf-yaml /work/buf.yaml \
+  --to https://registry.example.com
+```
+
+New modules default to `private` visibility (`--visibility private`), and existing target modules keep their current visibility. Pass `--visibility preserve` to copy source module visibility for newly created modules (public modules require `ALLOW_PUBLIC_MODULES=true` on the target server). Use `--to <host>/<owner>/<module>` only when mirroring a single source module. After mirroring from `buf.yaml`, update your `deps:` entries and run `buf dep update` so `buf.lock` records the target registry's commit IDs.
+
+### Scheduled updates with cron
+
+Because unchanged modules are skipped after a metadata B5 digest check, you can run the mirror tool on a cron schedule (such as a GitHub Actions `schedule` workflow, Kubernetes `CronJob`, or systemd timer) to keep dependencies current:
+
+```yaml
+on:
+  schedule:
+    - cron: "0 4 * * *"
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          docker run --rm --entrypoint bun \
+            -e BUF_TOKEN="${{ secrets.REGISTRY_TOKEN }}@registry.example.com" \
+            ghcr.io/protorip/registry-server:latest \
+            /registry/dist/tools/mirror.mjs \
+            --to https://registry.example.com \
+            protos.rip/googleapis/googleapis \
+            protos.rip/bufbuild/protovalidate
+```
+
 ## Node.js and Bun integration
 
 ### Embedding the registry in an application
@@ -227,6 +307,10 @@ node dist/tools/migrate.mjs --db ./data/registry.db
 node dist/tools/tokens.mjs --name operator
 # Save the second line in registry-tokens.txt, then start the server.
 TOKENS_FILE=./registry-tokens.txt node dist/server.js
+
+# Mirror a module directly with Node.js after building from source.
+BUF_TOKEN="${REGISTRY_TOKEN}@127.0.0.1:8080" \
+  node dist/tools/mirror.mjs --from protos.rip/googleapis/googleapis --to http://127.0.0.1:8080
 ```
 
 ## Server configuration

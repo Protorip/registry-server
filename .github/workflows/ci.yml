@@ -64,6 +64,9 @@ jobs:
               pnpm pack --dry-run
               ;;
           esac
+      - name: Live mirror E2E against protos.rip
+        if: matrix.buf-version == '1.75.0'
+        run: pnpm test-e2e-live
 
   build-and-test:
     name: Build and test

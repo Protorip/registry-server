@@ -13,6 +13,7 @@ COPY src src
 RUN pnpm codegen && bun build --target=bun --external node:sqlite src/server.ts --outfile dist/server.js
 RUN bun build --target=bun src/tools/tokens.mts --outfile dist/tools/tokens.mjs
 RUN bun build --target=bun --external node:sqlite src/tools/migrate.mts --outfile dist/tools/migrate.mjs
+RUN bun build --target=bun src/tools/mirror.mts --outfile dist/tools/mirror.mjs
 
 FROM bun-runtime
 WORKDIR /registry
