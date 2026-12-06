@@ -1,5 +1,15 @@
 # @protorip/registry-server
 
+## 0.2.0
+
+### Minor Changes
+
+- 02bb6ae: Add the `protorip-registry-mirror` (`dist/tools/mirror.mjs`) CLI for mirroring Protobuf modules, scopes, and `buf.yaml` dependencies across BSR-compatible registries.
+
+### Patch Changes
+
+- f3b32cf: Mount registry HTTP and Connect endpoints on Hono using `@protorip/connect-hono`.
+
 ## 0.1.1
 
 ### Patch Changes

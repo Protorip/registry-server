@@ -1,6 +1,6 @@
 {
   "name": "@protorip/registry-server",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Self-hosted, Buf-compatible Protobuf module registry server and Node/Bun handler",
   "author": "Strange Computer (Marc Porciuncula)",
   "license": "Apache-2.0",
