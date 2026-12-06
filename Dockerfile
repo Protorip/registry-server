@@ -5,7 +5,7 @@ WORKDIR /registry
 COPY --from=buf /usr/local/bin/buf /usr/local/bin/buf
 COPY --from=buf /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN corepack enable && pnpm install --frozen-lockfile --ignore-scripts
 COPY buf.gen.yaml tsconfig.json ./
 COPY proto proto
