@@ -1,6 +1,5 @@
-import { InvalidArgumentError } from "../errors.js";
-import { authorize, type Actor } from "../auth.js";
-import type { TokenRole } from "../config.js";
+import { AbortedError, InvalidArgumentError } from "../errors.js";
+import type { Authorize, ModuleVisibilityName } from "../auth.js";
 import { and, eq, getTableColumns, isNull } from "drizzle-orm";
 import { required, type RegistryDb, type ModuleRow, type LabelRow, type CommitRow } from "../db.js";
 import { scopes, modules, labels, commits } from "../schema.js";
@@ -138,15 +137,47 @@ export function createRefs(db: RegistryDb) {
   return { owner, module, label, resource, commitById };
 }
 
-export function createAccess(refs: ReturnType<typeof createRefs>, allowPublic: boolean) {
-  function access(actor: Actor | undefined, mod: ModuleRow, role: TokenRole = "read") {
-    authorize(actor, role, mod.slug, allowPublic && mod.visibility === PUBLIC_MODULE_VISIBILITY);
+export function moduleVisibility(visibility: number): ModuleVisibilityName {
+  return visibility === PUBLIC_MODULE_VISIBILITY ? "public" : "private";
+}
+
+export function moduleTarget(mod: ModuleRow, visibility = mod.visibility) {
+  return {
+    scope: mod.slug,
+    module: mod.name,
+    visibility: moduleVisibility(visibility),
+  };
+}
+
+export function findModuleLabel(db: RegistryDb, moduleId: string, labelId: string) {
+  return db.select().from(labels).where(and(eq(labels.module_id, moduleId), eq(labels.id, labelId))).get();
+}
+
+export async function recheckLabel(db: RegistryDb, moduleId: string, labelId: string, name: string) {
+  const label = await findModuleLabel(db, moduleId, labelId);
+  if (!label || label.name !== name) {
+    throw new AbortedError("Label changed during authorization. Retry the request.");
+  }
+  return label;
+}
+
+export async function recheckModule(refs: ReturnType<typeof createRefs>, authorized: ModuleRow) {
+  const current = await refs.module({ case: "id", value: authorized.id });
+  if (current.visibility !== authorized.visibility) {
+    throw new AbortedError("Module visibility changed during authorization. Retry the request.");
+  }
+  return current;
+}
+
+export function createAccess(refs: ReturnType<typeof createRefs>) {
+  async function access(authorize: Authorize, mod: ModuleRow) {
+    await authorize({ action: "module.read", ...moduleTarget(mod) });
     return mod;
   }
 
-  async function resolve(actor: Actor | undefined, ref?: ResourceRef, resolveDefault = false) {
+  async function resolve(authorize: Authorize, ref?: ResourceRef, resolveDefault = false) {
     const result = await refs.resource(ref, resolveDefault);
-    access(actor, result.mod);
+    await access(authorize, result.mod);
     return result;
   }
 

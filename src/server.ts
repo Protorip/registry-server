@@ -2,10 +2,10 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve } from "@hono/node-server";
 import { PuddleError, type PuddleEvent } from "@puddledb/puddle";
-import { parseTokens } from "./auth.js";
+import { allowAll, parseTokens, staticTokens } from "./auth.js";
 import { ConfigurationError, type LogLevel, type RegistryConfig, type RegistryLogger } from "./config.js";
 import { databaseConfigFromEnv, storageConfigFromEnv } from "./db-config.js";
-import { createRegistryHandler } from "./index.js";
+import { createRegistryApp } from "./index.js";
 
 function flag(value: string | undefined) {
   if (value === undefined || value === "false") return false;
@@ -13,25 +13,29 @@ function flag(value: string | undefined) {
   throw new ConfigurationError("Expected true or false");
 }
 
-function configFromEnv(env: NodeJS.ProcessEnv): Omit<RegistryConfig, "database"> {
+function configFromEnv(env: NodeJS.ProcessEnv) {
   const mode = env.AUTH_MODE ?? "static";
   if (mode !== "static" && mode !== "none")
     throw new ConfigurationError("AUTH_MODE must be static or none");
   const scopes = env.ALLOWED_SCOPES?.split(",")
     .map((scope) => scope.trim())
     .filter(Boolean);
+  const allowPublicModules = mode === "none" || flag(env.ALLOW_PUBLIC_MODULES);
+  const tokens = mode === "static" ? parseTokens(env.TOKENS ?? "") : undefined;
   return {
+    mode,
     allowedScopes: scopes?.length ? scopes : undefined,
-    auth:
-      mode === "none"
-        ? { mode }
-        : {
-            mode,
-            tokens: parseTokens(env.TOKENS ?? ""),
-            tokensFile: env.TOKENS_FILE,
-            allowPublicModules: flag(env.ALLOW_PUBLIC_MODULES),
-          },
+    allowPublicModules,
     storage: storageConfigFromEnv(env),
+    createAuthorizer: (logger: RegistryLogger): RegistryConfig["authorize"] =>
+      mode === "none"
+        ? allowAll()
+        : staticTokens({
+            tokens,
+            tokensFile: env.TOKENS_FILE,
+            allowPublicReads: allowPublicModules,
+            logger,
+          }),
   };
 }
 
@@ -82,7 +86,7 @@ async function main() {
   const threshold = levels.indexOf((process.env.LOG_LEVEL ?? "info") as LogLevel);
   if (threshold < 0) throw new ConfigurationError("Invalid LOG_LEVEL");
   const config = configFromEnv(process.env);
-  config.logger = (level, event) => {
+  const logger: RegistryLogger = (level, event) => {
     if (levels.indexOf(level) < threshold) return;
     const stream = level === "warn" || level === "error" ? process.stderr : process.stdout;
     stream.write(JSON.stringify({ level, ...event }) + "\n");
@@ -94,26 +98,34 @@ async function main() {
       ? driver.sqlite({ path: dbConfig.path })
       : await driver.puddle({
           ...dbConfig.options,
-          onEvent: (event) => logDbEvent(config.logger!, dbConfig.type, event),
+          onEvent: (event) => logDbEvent(logger, dbConfig.type, event),
         });
-  let registry;
+  let authorize;
   try {
-    registry = createRegistryHandler({ ...config, database });
+    authorize = config.createAuthorizer(logger);
   } catch (error) {
     await database.close();
     throw error;
   }
-  const server = serve({ fetch: registry.fetch, port }, (address) => {
-    config.logger!("info", {
+  const registry = createRegistryApp({
+    database,
+    storage: config.storage,
+    allowedScopes: config.allowedScopes,
+    allowPublicModules: config.allowPublicModules,
+    authorize,
+    logger,
+  });
+  const server = serve({ fetch: registry.app.fetch, port }, (address) => {
+    logger("info", {
       event: "listening",
       port: address.port,
-      auth: config.auth.mode,
+      auth: config.mode,
       storage: config.storage.type,
       db: dbConfig.type,
     });
   });
   server.once("error", () => {
-    config.logger!("error", { event: "listen_failed" });
+    logger("error", { event: "listen_failed" });
     process.exitCode = 1;
     void registry.close();
   });

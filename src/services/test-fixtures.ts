@@ -1,9 +1,9 @@
 import type { TestContext } from "vitest";
-import type { Actor } from "../auth.js";
+import type { Authorize } from "../auth.js";
 import { sqlite } from "../node.js";
 import { commits, modules, scopes } from "../schema.js";
 
-export const actor: Actor = { name: "operator", role: "admin", scopes: ["*"] };
+export const actor: Authorize = async () => ({ actor: "operator" });
 
 export async function seedCommits(t: TestContext, moduleForCommit: Record<string, string>) {
   const database = sqlite(":memory:");

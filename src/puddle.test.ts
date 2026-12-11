@@ -16,7 +16,7 @@ import {
 import { drizzle as drizzlePuddle } from "@puddledb/puddle/drizzle";
 import { createBucket } from "@puddledb/puddle/node";
 import { expect, test } from "vitest";
-import { createRegistryHandler, fromPuddleClient, migrate } from "./index.js";
+import { allowAll, createRegistryApp, fromPuddleClient, migrate } from "./index.js";
 import { puddle } from "./node.js";
 import { mapError } from "./rpc/errors.js";
 
@@ -80,11 +80,11 @@ function createMemoryStore(options: { enforceCas?: boolean } = {}) {
 }
 
 async function rpc(
-  registry: ReturnType<typeof createRegistryHandler>,
+  registry: ReturnType<typeof createRegistryApp>,
   path: string,
   body: Record<string, unknown>,
 ) {
-  const response = await registry.fetch(
+  const response = await registry.app.fetch(
     new Request(`http://localhost/${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -105,14 +105,15 @@ for (const disk of [false, true] as const) {
       disk,
       verifyConditionalWrites: true,
     });
-    const registry = createRegistryHandler({
+    const registry = createRegistryApp({
       database,
       storage: { type: "fs", rootDir: join(root, "blobs") },
-      auth: { mode: "none" },
+      authorize: allowAll(),
+      allowPublicModules: true,
     });
     t.onTestFinished(() => registry.close());
 
-    expect((await registry.fetch(new Request("http://localhost/healthz"))).status).toBe(200);
+    expect((await registry.app.fetch(new Request("http://localhost/healthz"))).status).toBe(200);
 
     const created = await rpc(registry, "buf.registry.module.v1.ModuleService/CreateModules", {
       values: [{ ownerRef: { name: "acme" }, name: "widgets" }],
@@ -138,10 +139,11 @@ for (const disk of [false, true] as const) {
 
     // Reopen from the same object store to prove persistence across restarts.
     const reopened = await puddle({ store, key: "_meta/registry.db", disk });
-    const registry2 = createRegistryHandler({
+    const registry2 = createRegistryApp({
       database: reopened,
       storage: { type: "fs", rootDir: join(root, "blobs") },
-      auth: { mode: "none" },
+      authorize: allowAll(),
+      allowPublicModules: true,
     });
     t.onTestFinished(() => registry2.close());
 
@@ -159,15 +161,17 @@ test("concurrent writes across two Puddle registry instances replay cleanly on c
   const { store } = createMemoryStore();
   const db1 = await puddle({ store, key: "_meta/registry.db", maxStalenessMs: 0 });
   const db2 = await puddle({ store, key: "_meta/registry.db", maxStalenessMs: 0 });
-  const r1 = createRegistryHandler({
+  const r1 = createRegistryApp({
     database: db1,
     storage: { type: "fs", rootDir: join(root, "blobs") },
-    auth: { mode: "none" },
+    authorize: allowAll(),
+      allowPublicModules: true,
   });
-  const r2 = createRegistryHandler({
+  const r2 = createRegistryApp({
     database: db2,
     storage: { type: "fs", rootDir: join(root, "blobs") },
-    auth: { mode: "none" },
+    authorize: allowAll(),
+      allowPublicModules: true,
   });
   t.onTestFinished(async () => {
     await r1.close();
@@ -204,10 +208,11 @@ test("AmbiguousWriteError during Upload preserves blobs and returns Unavailable"
   const blobsDir = join(root, "blobs");
   const mem = createMemoryStore();
   const database = await puddle({ store: mem.store, key: "_meta/registry.db" });
-  const registry = createRegistryHandler({
+  const registry = createRegistryApp({
     database,
     storage: { type: "fs", rootDir: blobsDir },
-    auth: { mode: "none" },
+    authorize: allowAll(),
+      allowPublicModules: true,
   });
   t.onTestFinished(() => registry.close());
 

@@ -6,7 +6,7 @@ import {
 } from "../gen/buf/registry/module/v1/label_service_pb.js";
 import type { createLabels } from "../services/labels.js";
 import { commitMessage, labelMessage } from "../wire.js";
-import { mapOrder, parseRef, parseResourceRef, type GetActor } from "./inputs.js";
+import { mapOrder, parseRef, parseResourceRef, type GetAuthorize } from "./inputs.js";
 
 function mapArchiveFilter(filter: ListLabelsRequest_ArchiveFilter) {
   switch (filter) {
@@ -22,11 +22,11 @@ function mapArchiveFilter(filter: ListLabelsRequest_ArchiveFilter) {
 export function registerLabels(
   router: ConnectRouter,
   labels: ReturnType<typeof createLabels>,
-  getActor: GetActor,
+  getAuthorize: GetAuthorize,
 ) {
   router.service(LabelService, {
     async getLabels(req, ctx) {
-      const rows = await labels.getLabels(req.labelRefs.map(parseRef), getActor(ctx));
+      const rows = await labels.getLabels(req.labelRefs.map(parseRef), getAuthorize(ctx));
       return { labels: rows.map(({ label, mod }) => labelMessage(label, mod)) };
     },
     async listLabels(req, ctx) {
@@ -40,7 +40,7 @@ export function registerLabels(
           pageSize: req.pageSize,
           pageToken: req.pageToken,
         },
-        getActor(ctx),
+        getAuthorize(ctx),
       );
       return {
         labels: result.labels.map((label) => labelMessage(label, result.mod)),
@@ -57,7 +57,7 @@ export function registerLabels(
           pageSize: req.pageSize,
           pageToken: req.pageToken,
         },
-        getActor(ctx),
+        getAuthorize(ctx),
       );
       return {
         values: result.commits.map((row) => ({ commit: commitMessage(row, result.mod) })),
@@ -67,16 +67,16 @@ export function registerLabels(
     async createOrUpdateLabels(req, ctx) {
       const rows = await labels.createOrUpdateLabels(
         req.values.map(({ commitId, labelRef }) => ({ commitId, labelRef: parseRef(labelRef) })),
-        getActor(ctx),
+        getAuthorize(ctx),
       );
       return { labels: rows.map(({ label, mod }) => labelMessage(label, mod)) };
     },
     async archiveLabels(req, ctx) {
-      await labels.archiveLabels(req.labelRefs.map(parseRef), getActor(ctx));
+      await labels.archiveLabels(req.labelRefs.map(parseRef), getAuthorize(ctx));
       return {};
     },
     async unarchiveLabels(req, ctx) {
-      await labels.unarchiveLabels(req.labelRefs.map(parseRef), getActor(ctx));
+      await labels.unarchiveLabels(req.labelRefs.map(parseRef), getAuthorize(ctx));
       return {};
     },
   });

@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import type { Actor } from "../auth.js";
+import type { Authorize } from "../auth.js";
 import {
   page,
   required,
@@ -13,23 +13,23 @@ import {
 import { commits, commitDependencies } from "../schema.js";
 import { createAccess, createRefs, type ResourceRef } from "./refs.js";
 
-export function createCommits(db: RegistryDb, allowPublic: boolean) {
+export function createCommits(db: RegistryDb) {
   const refs = createRefs(db);
-  const { access, resolve } = createAccess(refs, allowPublic);
+  const { access, resolve } = createAccess(refs);
   return {
-    async getCommits(resourceRefs: (ResourceRef | undefined)[], actor: Actor | undefined) {
+    async getCommits(resourceRefs: (ResourceRef | undefined)[], authorize: Authorize) {
       const result = [];
       for (const ref of resourceRefs) {
-        const { row, mod } = await resolve(actor, ref, true);
+        const { row, mod } = await resolve(authorize, ref, true);
         result.push({ row: required(row, "Commit not found"), mod });
       }
       return result;
     },
     async listCommits(
       req: PageOptions & { resourceRef?: ResourceRef; order: TimeOrder; idQuery: string },
-      actor: Actor | undefined,
+      authorize: Authorize,
     ) {
-      const { mod, row } = await resolve(actor, req.resourceRef);
+      const { mod, row } = await resolve(authorize, req.resourceRef);
       const rows = (
         await db
           .select()
@@ -45,22 +45,22 @@ export function createCommits(db: RegistryDb, allowPublic: boolean) {
         nextPageToken: result.nextPageToken,
       };
     },
-    async getResources(resourceRefs: (ResourceRef | undefined)[], actor: Actor | undefined) {
+    async getResources(resourceRefs: (ResourceRef | undefined)[], authorize: Authorize) {
       const result = [];
-      for (const ref of resourceRefs) result.push(await resolve(actor, ref));
+      for (const ref of resourceRefs) result.push(await resolve(authorize, ref));
       return result;
     },
-    async getGraph(resourceRefs: (ResourceRef | undefined)[], actor: Actor | undefined) {
+    async getGraph(resourceRefs: (ResourceRef | undefined)[], authorize: Authorize) {
       const queue = [];
       for (const ref of resourceRefs) {
-        const { row, mod } = await resolve(actor, ref, true);
+        const { row, mod } = await resolve(authorize, ref, true);
         queue.push({ mod, row: required(row, "Commit not found") });
       }
       const commits = new Map<string, { row: CommitRow; mod: ModuleRow }>();
       const edges = [];
       for (const { row, mod } of queue) {
         if (commits.has(row.id)) continue;
-        access(actor, mod);
+        await access(authorize, mod);
         commits.set(row.id, { row, mod });
         for (const dep of await db
           .select({ dep_commit_id: commitDependencies.dep_commit_id })

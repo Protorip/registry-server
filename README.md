@@ -53,7 +53,7 @@ For more features like a hosted web UI, generated schema docs, remote code-gener
 
 ## Embed in a Node.js or Bun app
 
-If you need custom authentication or routing, install `@protorip/registry-server` and mount it in a [Hono](https://hono.dev) app (or any other Fetch-compatible server framework) on Node.js (24.16+ for Puddle) or Bun (1.4.5+):
+To serve the registry alongside other routes, customize authorization, or tune Puddle options, install `@protorip/registry-server` with [Hono](https://hono.dev) 4 (peer dependency) on Node.js (24.16+ for Puddle) or Bun (1.4.5+):
 
 ```sh
 npm install @protorip/registry-server hono @hono/node-server
@@ -62,39 +62,40 @@ npm install @protorip/registry-server hono @hono/node-server
 ```ts
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import { createRegistryHandler } from "@protorip/registry-server";
+import { createRegistryMiddleware, staticTokens } from "@protorip/registry-server";
 import { puddle } from "@protorip/registry-server/node"; // Use /bun on Bun.
 
 const database = await puddle({
   s3: { bucket: "my-registry", region: "us-east-1" },
 });
 
-const registry = createRegistryHandler({
+const registry = createRegistryMiddleware({
   database,
   storage: { type: "s3", bucket: "my-registry", region: "us-east-1" },
-  auth: { mode: "none" }, // Auth enforced by your host middleware.
+  authorize: staticTokens({ tokensFile: "./registry-tokens.txt" }),
 });
 
 const app = new Hono();
-app.use("/buf.*", yourAuthMiddleware);
-app.all("/buf.*", (c) => registry.fetch(c.req.raw));
-app.get("/healthz", (c) => registry.fetch(c.req.raw));
+app.use(registry.middleware);
+app.get("/healthz", async (c) =>
+  (await registry.checkHealth()) ? c.json({ status: "ok" }) : c.body(null, 503),
+);
 
 const server = serve({ fetch: app.fetch, port: 8080 });
 process.once("SIGTERM", () => server.close(() => void registry.close()));
 ```
 
-See [Embedding](./docs/embedding.md) for Bun setup, custom Puddle options, and local SQLite.
+See [Embedding](./docs/embedding.md) for `createRegistryApp`, custom `authorize` callbacks, Bun setup, Puddle options, and local SQLite.
 
 ## Documentation
 
-| Guide                                        | Topics                                                                                                       |
-| :------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
-| [Getting started](./docs/getting-started.md) | Local Docker evaluation, generating tokens, connecting `buf`, and CLI compatibility                          |
-| [Deployment](./docs/deployment.md)           | Stateless deployment on S3, Cloudflare R2, and GCS, separate database buckets, local volumes, and migrations |
-| [Embedding](./docs/embedding.md)             | Mounting in Hono or other frameworks on Node.js or Bun, custom auth middleware, Puddle options, and local SQLite |
-| [Mirroring](./docs/mirroring.md)             | Seeding `googleapis` and public dependencies, migrating private scopes, and scheduled cron updates           |
-| [Configuration](./docs/configuration.md)     | Environment variables, token formats, building from source, Drizzle migrations, and tests                    |
+| Guide                                        | Topics                                                                                                              |
+| :------------------------------------------- | :------------------------------------------------------------------------------------------------------------------ |
+| [Getting started](./docs/getting-started.md) | Local Docker evaluation, generating tokens, connecting `buf`, and CLI compatibility                                 |
+| [Deployment](./docs/deployment.md)           | Stateless deployment on S3, Cloudflare R2, and GCS, separate database buckets, local volumes, and migrations        |
+| [Embedding](./docs/embedding.md)             | Hono middleware and app factories, custom authorization, Puddle options, and local SQLite                           |
+| [Mirroring](./docs/mirroring.md)             | Seeding `googleapis` and public dependencies, migrating private scopes, and scheduled cron updates                  |
+| [Configuration](./docs/configuration.md)     | Environment variables, token formats, building from source, Drizzle migrations, and tests                           |
 
 ## License
 

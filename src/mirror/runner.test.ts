@@ -10,7 +10,7 @@ import { GetGraphResponseSchema } from "../gen/buf/registry/module/v1/graph_serv
 import { ModuleVisibility } from "../gen/buf/registry/module/v1/module_pb.js";
 import { ModuleService } from "../gen/buf/registry/module/v1/module_service_pb.js";
 import { UploadService } from "../gen/buf/registry/module/v1/upload_service_pb.js";
-import { createRegistryHandler } from "../index.js";
+import { allowAll, createRegistryApp, staticTokens } from "../index.js";
 import { sqlite } from "../node.js";
 import { createAuthInterceptor, type FetchFn } from "./client.js";
 import { parseBufYaml, parseSourceRef, parseTargetRef } from "./refs.js";
@@ -19,7 +19,7 @@ import { mirrorModules } from "./runner.js";
 interface TestRegistry {
   origin: string;
   host: string;
-  handler: ReturnType<typeof createRegistryHandler>;
+  handler: ReturnType<typeof createRegistryApp>;
   rpcCalls: string[];
   adminClient: {
     modules: ReturnType<typeof createClient<typeof ModuleService>>;
@@ -30,15 +30,16 @@ interface TestRegistry {
 async function createTestRegistry(
   t: TestContext,
   host: string,
-  auth: RegistryConfig["auth"] = { mode: "none" },
+  authorize: RegistryConfig["authorize"] = allowAll(),
   adminToken?: string,
 ): Promise<TestRegistry> {
   const root = await mkdtemp(join(tmpdir(), "mirror-reg-"));
   t.onTestFinished(() => rm(root, { recursive: true, force: true }));
-  const handler = createRegistryHandler({
+  const handler = createRegistryApp({
     database: sqlite(":memory:"),
     storage: { type: "fs", rootDir: root },
-    auth,
+    authorize,
+    allowPublicModules: true,
     logger() {},
   });
   t.onTestFinished(() => handler.close());
@@ -48,7 +49,7 @@ async function createTestRegistry(
   const localFetch: FetchFn = async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
     rpcCalls.push(new URL(req.url).pathname);
-    return handler.fetch(req);
+    return handler.app.fetch(req);
   };
   const transport = createConnectTransport({
     baseUrl: origin,
@@ -116,7 +117,7 @@ function createRouterFetch(
         headers: { "Content-Type": "application/proto" },
       });
     }
-    return reg.handler.fetch(req);
+    return reg.handler.app.fetch(req);
   };
 }
 
@@ -298,11 +299,10 @@ describe("mirrorModules integration", () => {
     const target = await createTestRegistry(
       t,
       "target.local",
-      {
-        mode: "static",
+      staticTokens({
         tokens: [{ name: "admin", plain: "psr_target_admin" }],
-        allowPublicModules: true,
-      },
+        allowPublicReads: true,
+      }),
       "psr_target_admin",
     );
     const fetch = createRouterFetch([source, target]);
@@ -423,24 +423,20 @@ describe("mirrorModules integration", () => {
     const source = await createTestRegistry(
       t,
       "src.local",
-      {
-        mode: "static",
+      staticTokens({
         tokens: [
           { name: "admin", plain: "psr_src_admin", role: "admin" },
           { name: "reader", plain: "psr_src_read", role: "read" },
         ],
-        allowPublicModules: false,
-      },
+      }),
       "psr_src_admin",
     );
     const target = await createTestRegistry(
       t,
       "tgt.local",
-      {
-        mode: "static",
+      staticTokens({
         tokens: [{ name: "admin", plain: "psr_tgt_admin", role: "admin" }],
-        allowPublicModules: false,
-      },
+      }),
       "psr_tgt_admin",
     );
 

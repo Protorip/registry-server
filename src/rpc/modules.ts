@@ -3,16 +3,16 @@ import { ModuleState } from "../gen/buf/registry/module/v1/module_pb.js";
 import { ModuleService } from "../gen/buf/registry/module/v1/module_service_pb.js";
 import type { createModules } from "../services/modules.js";
 import { moduleMessage } from "../wire.js";
-import { mapOrder, parseRef, type GetActor } from "./inputs.js";
+import { mapOrder, parseRef, type GetAuthorize } from "./inputs.js";
 
 export function registerModules(
   router: ConnectRouter,
   modules: ReturnType<typeof createModules>,
-  getActor: GetActor,
+  getAuthorize: GetAuthorize,
 ) {
   router.service(ModuleService, {
     async getModules(req, ctx) {
-      const rows = await modules.getModules(req.moduleRefs.map(parseRef), getActor(ctx));
+      const rows = await modules.getModules(req.moduleRefs.map(parseRef), getAuthorize(ctx));
       return { modules: rows.map(moduleMessage) };
     },
     async listModules(req, ctx) {
@@ -23,7 +23,7 @@ export function registerModules(
           pageSize: req.pageSize,
           pageToken: req.pageToken,
         },
-        getActor(ctx),
+        getAuthorize(ctx),
       );
       return { modules: result.values.map(moduleMessage), nextPageToken: result.nextPageToken };
     },
@@ -37,7 +37,7 @@ export function registerModules(
           description,
           url,
         })),
-        getActor(ctx),
+        getAuthorize(ctx),
       );
       return { modules: rows.map(moduleMessage) };
     },
@@ -51,12 +51,12 @@ export function registerModules(
           description,
           url,
         })),
-        getActor(ctx),
+        getAuthorize(ctx),
       );
       return { modules: rows.map(moduleMessage) };
     },
     async deleteModules(req, ctx) {
-      await modules.deleteModules(req.moduleRefs.map(parseRef), getActor(ctx));
+      await modules.deleteModules(req.moduleRefs.map(parseRef), getAuthorize(ctx));
       return {};
     },
   });
