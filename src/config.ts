@@ -1,3 +1,4 @@
+import type { GcsObjectStoreConfig } from "@puddledb/puddle";
 import type { RegistryDb } from "./db.js";
 
 export type TokenRole = "read" | "write" | "admin";
@@ -12,7 +13,13 @@ export interface StaticTokenEntry {
   scopes?: string[];
 }
 
+export type GcsStorageConfig = Omit<GcsObjectStoreConfig, "fetch"> & {
+  type: "gcs";
+  fetch?: (...args: Parameters<typeof fetch>) => Promise<Response>;
+};
+
 export type StorageConfig =
+  | GcsStorageConfig
   | { type: "fs"; rootDir: string }
   | {
       type: "s3";

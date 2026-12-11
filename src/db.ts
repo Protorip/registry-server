@@ -4,7 +4,7 @@ import type { BaseSQLiteDatabase, SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { v7 } from "uuid";
 import type { commits, labels, modules } from "./schema.js";
 
-export type RegistryDb = BaseSQLiteDatabase<"sync", unknown>;
+export type RegistryDb = BaseSQLiteDatabase<"async", unknown>;
 export type ModuleRow = typeof modules.$inferSelect & { slug: string };
 export type CommitRow = typeof commits.$inferSelect;
 export type LabelRow = typeof labels.$inferSelect;

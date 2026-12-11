@@ -8,8 +8,9 @@ import { assignLabel } from "./labels.js";
 import { actor, seedCommits } from "./test-fixtures.js";
 
 test("a diamond graph returns each commit once and preserves all dependency edges", async (t) => {
-  const db = seedCommits(t, { a: "alpha", b: "bravo", c: "charlie", d: "delta" });
-  db.insert(commitDependencies)
+  const db = await seedCommits(t, { a: "alpha", b: "bravo", c: "charlie", d: "delta" });
+  await db
+    .insert(commitDependencies)
     .values(
       [
         ["a", "b", "bravo"],
@@ -37,8 +38,8 @@ const byId = (value: string): ResourceRef => ({ case: "id", value });
 const widgets = { case: "name", value: { owner: "example", module: "widgets" } } as const;
 
 test("commit lookup resolves a label and an ID in request order", async (t) => {
-  const db = seedCommits(t, { a: "widgets", b: "widgets" });
-  assignLabel(db, "widgets", "release", "b", actor.name, 1);
+  const db = await seedCommits(t, { a: "widgets", b: "widgets" });
+  await assignLabel(db, "widgets", "release", "b", actor.name, 1);
   const release: ResourceRef = {
     ...widgets,
     value: { ...widgets.value, child: { case: "labelName", value: "release" } },
@@ -48,7 +49,7 @@ test("commit lookup resolves a label and an ID in request order", async (t) => {
 });
 
 test("commit lookup rejects a batch containing an unknown commit", async (t) => {
-  const db = seedCommits(t, { a: "widgets" });
+  const db = await seedCommits(t, { a: "widgets" });
   await expect(
     createCommits(db, false).getCommits([byId("a"), byId("missing")], actor),
   ).rejects.toThrow(NotFoundError);
@@ -60,7 +61,7 @@ const orders: Array<[TimeOrder, string[]]> = [
 ];
 for (const [order, expected] of orders) {
   test(`commit listing pages consistently through timestamp ties for ${order}`, async (t) => {
-    const db = seedCommits(t, { b: "widgets", a: "widgets", c: "widgets", d: "another" });
+    const db = await seedCommits(t, { b: "widgets", a: "widgets", c: "widgets", d: "another" });
     const service = createCommits(db, false);
     const list = (pageToken: string) =>
       service.listCommits(

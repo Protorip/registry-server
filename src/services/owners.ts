@@ -9,8 +9,9 @@ export function createOwners(db: RegistryDb, allowPublic: boolean) {
   return {
     async getOwners(ownerRefs: (OwnerRef | undefined)[], actor: Actor | undefined) {
       authorize(actor, "read", undefined, allowPublic);
-      return ownerRefs.map((ref) => {
-        const match = refs.owner(ref);
+      const owners = [];
+      for (const ref of ownerRefs) {
+        const match = await refs.owner(ref);
         if (!match) authorize(actor, "read");
         const owner = required(match, "Owner not found");
         authorize(
@@ -19,7 +20,7 @@ export function createOwners(db: RegistryDb, allowPublic: boolean) {
           owner.slug,
           allowPublic &&
             Boolean(
-              db
+              await db
                 .select({ id: modules.id })
                 .from(modules)
                 .where(
@@ -31,8 +32,9 @@ export function createOwners(db: RegistryDb, allowPublic: boolean) {
                 .get(),
             ),
         );
-        return owner;
-      });
+        owners.push(owner);
+      }
+      return owners;
     },
   };
 }

@@ -1,5 +1,13 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  AmbiguousWriteError,
+  ConflictError,
+  DatabaseTooLargeError,
+  DatabaseClosedError,
+  RateLimitError,
+  TransientStoreError,
+} from "@puddledb/puddle";
+import {
   AbortedError,
   AlreadyExistsError,
   FailedPreconditionError,
@@ -11,6 +19,12 @@ import {
 
 const codes = [
   [AbortedError, Code.Aborted],
+  [ConflictError, Code.Aborted],
+  [AmbiguousWriteError, Code.Unavailable],
+  [DatabaseTooLargeError, Code.ResourceExhausted],
+  [RateLimitError, Code.ResourceExhausted],
+  [TransientStoreError, Code.Unavailable],
+  [DatabaseClosedError, Code.Unavailable],
   [AlreadyExistsError, Code.AlreadyExists],
   [FailedPreconditionError, Code.FailedPrecondition],
   [InvalidArgumentError, Code.InvalidArgument],

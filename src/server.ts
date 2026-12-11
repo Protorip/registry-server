@@ -1,6 +1,10 @@
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { serve } from "@hono/node-server";
+import { PuddleError, type PuddleEvent } from "@puddledb/puddle";
 import { parseTokens } from "./auth.js";
-import { ConfigurationError, type LogLevel, type RegistryConfig } from "./config.js";
+import { ConfigurationError, type LogLevel, type RegistryConfig, type RegistryLogger } from "./config.js";
+import { databaseConfigFromEnv, storageConfigFromEnv } from "./db-config.js";
 import { createRegistryHandler } from "./index.js";
 
 function flag(value: string | undefined) {
@@ -13,9 +17,6 @@ function configFromEnv(env: NodeJS.ProcessEnv): Omit<RegistryConfig, "database">
   const mode = env.AUTH_MODE ?? "static";
   if (mode !== "static" && mode !== "none")
     throw new ConfigurationError("AUTH_MODE must be static or none");
-  const storage = env.STORAGE_BACKEND ?? "fs";
-  if (storage !== "fs" && storage !== "s3")
-    throw new ConfigurationError("STORAGE_BACKEND must be fs or s3");
   const scopes = env.ALLOWED_SCOPES?.split(",")
     .map((scope) => scope.trim())
     .filter(Boolean);
@@ -30,20 +31,45 @@ function configFromEnv(env: NodeJS.ProcessEnv): Omit<RegistryConfig, "database">
             tokensFile: env.TOKENS_FILE,
             allowPublicModules: flag(env.ALLOW_PUBLIC_MODULES),
           },
-    storage:
-      storage === "fs"
-        ? { type: storage, rootDir: env.FS_ROOT ?? "./data/blobs" }
-        : {
-            type: storage,
-            bucket: env.S3_BUCKET ?? "",
-            region: env.S3_REGION,
-            endpoint: env.S3_ENDPOINT,
-            prefix: env.S3_PREFIX,
-            accessKeyId: env.S3_ACCESS_KEY_ID,
-            secretAccessKey: env.S3_SECRET_ACCESS_KEY,
-            forcePathStyle: flag(env.S3_FORCE_PATH_STYLE),
-          },
+    storage: storageConfigFromEnv(env),
   };
+}
+
+export function logDbEvent(logger: RegistryLogger, backend: "s3" | "gcs", event: PuddleEvent) {
+  if (event.type === "error") {
+    logger("error", { event: `db_${backend}_error`, operation: event.operation });
+  } else if (event.type === "conflict") {
+    logger("warn", { event: `db_${backend}_conflict`, attempt: event.attempt });
+  } else if (event.type === "rateLimit") {
+    logger("warn", {
+      event: `db_${backend}_rate_limit`,
+      attempt: event.attempt,
+      delayMs: event.delayMs,
+      ...(event.retryAfterMs === undefined ? {} : { retryAfterMs: event.retryAfterMs }),
+    });
+  } else if (event.type === "sizeWarning") {
+    logger("warn", {
+      event: `db_${backend}_size_warning`,
+      byteLength: event.byteLength,
+      maxDatabaseBytes: event.maxDatabaseBytes,
+      percent: Math.round(event.percent * 10) / 10,
+    });
+  } else if (event.type === "commit") {
+    logger("debug", {
+      event: `db_${backend}_commit`,
+      byteLength: event.byteLength,
+      batchSize: event.batchSize,
+      attempts: event.attempts,
+      durationMs: event.durationMs,
+    });
+  } else if (event.type === "refresh") {
+    logger("debug", {
+      event: `db_${backend}_refresh`,
+      byteLength: event.byteLength,
+      changed: event.changed ? 1 : 0,
+      durationMs: event.durationMs,
+    });
+  }
 }
 
 async function main() {
@@ -61,8 +87,15 @@ async function main() {
     const stream = level === "warn" || level === "error" ? process.stderr : process.stdout;
     stream.write(JSON.stringify({ level, ...event }) + "\n");
   };
-  const { sqlite } = "Bun" in globalThis ? await import("./bun.js") : await import("./node.js");
-  const database = sqlite({ path: process.env.DB_PATH });
+  const dbConfig = databaseConfigFromEnv(process.env);
+  const driver = "Bun" in globalThis ? await import("./bun.js") : await import("./node.js");
+  const database =
+    dbConfig.type === "file"
+      ? driver.sqlite({ path: dbConfig.path })
+      : await driver.puddle({
+          ...dbConfig.options,
+          onEvent: (event) => logDbEvent(config.logger!, dbConfig.type, event),
+        });
   let registry;
   try {
     registry = createRegistryHandler({ ...config, database });
@@ -76,6 +109,7 @@ async function main() {
       port: address.port,
       auth: config.auth.mode,
       storage: config.storage.type,
+      db: dbConfig.type,
     });
   });
   server.once("error", () => {
@@ -88,16 +122,23 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(
-    JSON.stringify({
-      level: "error",
-      event: "startup_failed",
-      message:
-        error instanceof ConfigurationError
-          ? error.message
-          : "Check registry configuration and SQLite access",
-    }),
-  );
-  process.exitCode = 1;
-});
+const isMain =
+  import.meta.main ??
+  (process.argv[1] !== undefined &&
+    pathToFileURL(resolve(process.argv[1])).href === import.meta.url);
+
+if (isMain) {
+  main().catch((error: unknown) => {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "startup_failed",
+        message:
+          error instanceof ConfigurationError || error instanceof PuddleError
+            ? error.message
+            : "Check registry configuration and SQLite access",
+      }),
+    );
+    process.exitCode = 1;
+  });
+}

@@ -31,16 +31,16 @@ interface ListLabelHistory extends PageOptions {
 export function createLabels(db: RegistryDb, allowPublic: boolean) {
   const refs = createRefs(db);
   const { access, resolve } = createAccess(refs, allowPublic);
-  function setArchive(
+  async function setArchive(
     labelRefs: (LabelRef | undefined)[],
     actor: Actor | undefined,
     archive: boolean,
   ) {
-    db.transaction(
-      (tx) => {
+    await db.transaction(
+      async (tx) => {
         const refs = createRefs(tx);
         for (const ref of labelRefs) {
-          const { label, mod } = refs.label(ref);
+          const { label, mod } = await refs.label(ref);
           access(actor, mod, "write");
           if (archive && mod.default_label_name === label.name) {
             throw new FailedPreconditionError("Cannot archive the default label");
@@ -48,7 +48,8 @@ export function createLabels(db: RegistryDb, allowPublic: boolean) {
           if (archive === (label.archive_time !== null)) continue;
           const now = Date.now();
           const actorName = actor!.name;
-          tx.update(labels)
+          await tx
+            .update(labels)
             .set({
               archive_time: archive ? now : null,
               updated_by_user_id: actorName,
@@ -56,7 +57,8 @@ export function createLabels(db: RegistryDb, allowPublic: boolean) {
             })
             .where(eq(labels.id, label.id))
             .run();
-          tx.insert(labelEvents)
+          await tx
+            .insert(labelEvents)
             .values({
               id: newId(),
               label_id: label.id,
@@ -74,32 +76,35 @@ export function createLabels(db: RegistryDb, allowPublic: boolean) {
 
   return {
     async getLabels(labelRefs: (LabelRef | undefined)[], actor: Actor | undefined) {
-      return labelRefs.map((ref) => {
-        const { label, mod } = refs.label(ref);
-        return { label, mod: access(actor, mod) };
-      });
+      const result = [];
+      for (const ref of labelRefs) {
+        const { label, mod } = await refs.label(ref);
+        result.push({ label, mod: access(actor, mod) });
+      }
+      return result;
     },
     async listLabels(req: ListLabels, actor: Actor | undefined) {
-      const { mod, label, row } = resolve(actor, req.resourceRef);
-      const rows = db
-        .select()
-        .from(labels)
-        .where(
-          and(
-            eq(labels.module_id, mod.id),
-            label ? eq(labels.id, label.id) : row ? eq(labels.commit_id, row.id) : undefined,
-          ),
-        )
-        .orderBy(...timeOrder(req.order, labels))
-        .all()
-        .filter(
-          (label) =>
-            label.name.includes(req.nameQuery) &&
-            (req.archiveFilter === "all" ||
-              (req.archiveFilter === "archived"
-                ? label.archive_time !== null
-                : label.archive_time === null)),
-        );
+      const { mod, label, row } = await resolve(actor, req.resourceRef);
+      const rows = (
+        await db
+          .select()
+          .from(labels)
+          .where(
+            and(
+              eq(labels.module_id, mod.id),
+              label ? eq(labels.id, label.id) : row ? eq(labels.commit_id, row.id) : undefined,
+            ),
+          )
+          .orderBy(...timeOrder(req.order, labels))
+          .all()
+      ).filter(
+        (label) =>
+          label.name.includes(req.nameQuery) &&
+          (req.archiveFilter === "all" ||
+            (req.archiveFilter === "archived"
+              ? label.archive_time !== null
+              : label.archive_time === null)),
+      );
       const result = page(req.filterByCommitChecks ? [] : rows, req);
       return {
         labels: result.values,
@@ -108,10 +113,10 @@ export function createLabels(db: RegistryDb, allowPublic: boolean) {
       };
     },
     async listLabelHistory(req: ListLabelHistory, actor: Actor | undefined) {
-      const { label, mod } = refs.label(req.labelRef);
+      const { label, mod } = await refs.label(req.labelRef);
       access(actor, mod);
       const sort = req.ascending ? asc : desc;
-      const rows = db
+      const rows = await db
         .select({ id: labelEvents.id, commit_id: labelEvents.commit_id })
         .from(labelEvents)
         .where(and(eq(labelEvents.label_id, label.id), eq(labelEvents.action, "assign")))
@@ -122,8 +127,10 @@ export function createLabels(db: RegistryDb, allowPublic: boolean) {
         : 0;
       if (start < 0) throw new NotFoundError("Commit not in label history");
       const result = page(req.filterByCommitChecks ? [] : rows.slice(start), req);
+      const commits = [];
+      for (const row of result.values) commits.push((await refs.commitById(row.commit_id)).row);
       return {
-        commits: result.values.map((row) => refs.commitById(row.commit_id).row),
+        commits,
         mod,
         nextPageToken: result.nextPageToken,
       };
@@ -134,10 +141,11 @@ export function createLabels(db: RegistryDb, allowPublic: boolean) {
     ) {
       authorize(actor, "write");
       return db.transaction(
-        (tx) => {
+        async (tx) => {
           const refs = createRefs(tx);
-          return values.map((value) => {
-            const { row, mod } = refs.commitById(value.commitId);
+          const updated = [];
+          for (const value of values) {
+            const { row, mod } = await refs.commitById(value.commitId);
             access(actor, mod, "write");
             const ref = required(value.labelRef, "Label ref required", InvalidArgumentError);
             let name: string;
@@ -147,27 +155,31 @@ export function createLabels(db: RegistryDb, allowPublic: boolean) {
               }
               name = ref.value.label;
             } else {
-              const existing = refs.label(ref);
+              const existing = await refs.label(ref);
               if (existing.mod.id !== mod.id)
                 throw new InvalidArgumentError("Label and commit must belong to the same module");
               name = existing.label.name;
             }
-            return { label: assignLabel(tx, mod.id, name, row.id, actor!.name, Date.now()), mod };
-          });
+            updated.push({
+              label: await assignLabel(tx, mod.id, name, row.id, actor!.name, Date.now()),
+              mod,
+            });
+          }
+          return updated;
         },
         { behavior: "immediate" },
       );
     },
     async archiveLabels(labelRefs: (LabelRef | undefined)[], actor: Actor | undefined) {
-      setArchive(labelRefs, actor, true);
+      await setArchive(labelRefs, actor, true);
     },
     async unarchiveLabels(labelRefs: (LabelRef | undefined)[], actor: Actor | undefined) {
-      setArchive(labelRefs, actor, false);
+      await setArchive(labelRefs, actor, false);
     },
   };
 }
 
-export function assignLabel(
+export async function assignLabel(
   db: RegistryDb,
   moduleId: string,
   name: string,
@@ -175,7 +187,7 @@ export function assignLabel(
   actor: string,
   now: number,
 ) {
-  const previous = db
+  const previous = await db
     .select()
     .from(labels)
     .where(and(eq(labels.module_id, moduleId), eq(labels.name, name)))
@@ -189,13 +201,14 @@ export function assignLabel(
     updated_by_user_id: actor,
     update_time: now,
   };
-  const label = db
+  const label = (await db
     .insert(labels)
     .values({ id, module_id: moduleId, name, create_time: now, ...assignment })
     .onConflictDoUpdate({ target: [labels.module_id, labels.name], set: assignment })
     .returning()
-    .get()!;
-  db.insert(labelEvents)
+    .get())!;
+  await db
+    .insert(labelEvents)
     .values({
       id: newId(),
       label_id: id,

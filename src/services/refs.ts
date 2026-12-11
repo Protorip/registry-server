@@ -34,7 +34,7 @@ export const namedModule = (owner: string, module: string) => ({
 });
 
 export function createRefs(db: RegistryDb) {
-  function owner(ref?: OwnerRef) {
+  async function owner(ref?: OwnerRef) {
     const value = required(ref?.value, "Owner reference required", InvalidArgumentError);
     return db
       .select()
@@ -43,33 +43,36 @@ export function createRefs(db: RegistryDb) {
       .get();
   }
 
-  function module(ref?: ModuleRef) {
+  async function module(ref?: ModuleRef) {
     if (ref?.case === "id") {
-      return required(moduleQuery(db).where(eq(modules.id, ref.value)).get(), "Module not found");
+      return required(
+        await moduleQuery(db).where(eq(modules.id, ref.value)).get(),
+        "Module not found",
+      );
     }
     const name = required(ref?.value, "Module reference required", InvalidArgumentError);
     return required(
-      moduleQuery(db)
+      await moduleQuery(db)
         .where(and(eq(scopes.slug, name.owner), eq(modules.name, name.module)))
         .get(),
       "Module not found",
     );
   }
 
-  function label(ref?: LabelRef) {
+  async function label(ref?: LabelRef) {
     if (ref?.case === "id") {
       const label = required(
-        db.select().from(labels).where(eq(labels.id, ref.value)).get(),
+        await db.select().from(labels).where(eq(labels.id, ref.value)).get(),
         "Label not found",
       );
-      return { label, mod: module({ case: "id", value: label.module_id }) };
+      return { label, mod: await module({ case: "id", value: label.module_id }) };
     }
     const name = required(ref?.value, "Label reference required", InvalidArgumentError);
-    const mod = module(namedModule(name.owner, name.module));
+    const mod = await module(namedModule(name.owner, name.module));
     return {
       mod,
       label: required(
-        db
+        await db
           .select()
           .from(labels)
           .where(and(eq(labels.module_id, mod.id), eq(labels.name, name.label)))
@@ -81,26 +84,26 @@ export function createRefs(db: RegistryDb) {
 
   const commit = (id: string) => db.select().from(commits).where(eq(commits.id, id)).get();
 
-  function commitById(id: string) {
-    const row = required(commit(id), "Commit not found");
-    return { row, mod: module({ case: "id", value: row.module_id }) };
+  async function commitById(id: string) {
+    const row = required(await commit(id), "Commit not found");
+    return { row, mod: await module({ case: "id", value: row.module_id }) };
   }
 
-  function resource(
+  async function resource(
     ref?: ResourceRef,
     resolveDefault = false,
-  ): { mod: ModuleRow; row?: CommitRow; label?: LabelRow } {
+  ): Promise<{ mod: ModuleRow; row?: CommitRow; label?: LabelRow }> {
     if (ref?.case === "id") {
       const id = ref.value;
-      const row = commit(id);
-      if (row) return { mod: module({ case: "id", value: row.module_id }), row };
-      const label = db.select().from(labels).where(eq(labels.id, id)).get();
-      if (label) return { ...commitById(label.commit_id), label };
-      const mod = module({ case: "id", value: id });
+      const row = await commit(id);
+      if (row) return { mod: await module({ case: "id", value: row.module_id }), row };
+      const label = await db.select().from(labels).where(eq(labels.id, id)).get();
+      if (label) return { ...(await commitById(label.commit_id)), label };
+      const mod = await module({ case: "id", value: id });
       return resolveDefault ? byChild(mod, mod.default_label_name, false, true) : { mod };
     }
     const name = required(ref?.value, "Resource reference required", InvalidArgumentError);
-    const mod = module(namedModule(name.owner, name.module));
+    const mod = await module(namedModule(name.owner, name.module));
     if (!name.child?.value && !resolveDefault) return { mod };
     return byChild(
       mod,
@@ -110,13 +113,13 @@ export function createRefs(db: RegistryDb) {
     );
   }
 
-  function byChild(mod: ModuleRow, child: string, allowCommit: boolean, activeOnly: boolean) {
+  async function byChild(mod: ModuleRow, child: string, allowCommit: boolean, activeOnly: boolean) {
     if (allowCommit) {
-      const row = commit(child);
+      const row = await commit(child);
       if (row?.module_id === mod.id) return { mod, row };
     }
     const label = required(
-      db
+      await db
         .select()
         .from(labels)
         .where(
@@ -129,7 +132,7 @@ export function createRefs(db: RegistryDb) {
         .get(),
       "Label not found",
     );
-    return { ...commitById(label.commit_id), label };
+    return { ...(await commitById(label.commit_id)), label };
   }
 
   return { owner, module, label, resource, commitById };
@@ -141,8 +144,8 @@ export function createAccess(refs: ReturnType<typeof createRefs>, allowPublic: b
     return mod;
   }
 
-  function resolve(actor: Actor | undefined, ref?: ResourceRef, resolveDefault = false) {
-    const result = refs.resource(ref, resolveDefault);
+  async function resolve(actor: Actor | undefined, ref?: ResourceRef, resolveDefault = false) {
+    const result = await refs.resource(ref, resolveDefault);
     access(actor, result.mod);
     return result;
   }

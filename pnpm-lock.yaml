@@ -190,6 +190,9 @@ importers:
       '@protorip/connect-hono':
         specifier: ^0.1.0
         version: 0.1.0(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.17.0))(hono@4.13.19)
+      '@puddledb/puddle':
+        specifier: ^0.3.0
+        version: 0.3.0(drizzle-orm@0.45.4(bun-types@1.4.5))
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(bun-types@1.4.5)
@@ -473,6 +476,18 @@ packages:
       hono: ^4.0.0
     peerDependenciesMeta:
       hono:
+        optional: true
+
+  '@puddledb/puddle@0.3.0':
+    resolution: {integrity: sha512-OQ845wtuNpB3CmZdqlsjKi+HEHhSxoFnA9pF8W7ULAUZ3M1/Co4HirLhL9DGLiyAb0B273MGvEYLnNFEYIdeTA==}
+    engines: {bun: '>=1.4.5', node: '>=20'}
+    peerDependencies:
+      better-sqlite3: '>=9.0.0'
+      drizzle-orm: '>=0.40.0'
+    peerDependenciesMeta:
+      better-sqlite3:
+        optional: true
+      drizzle-orm:
         optional: true
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
@@ -2150,6 +2165,12 @@ snapshots:
       '@connectrpc/connect': 2.3.0(@bufbuild/protobuf@2.17.0)
     optionalDependencies:
       hono: 4.13.19
+
+  '@puddledb/puddle@0.3.0(drizzle-orm@0.45.4(bun-types@1.4.5))':
+    dependencies:
+      '@aws-sdk/client-s3': 3.1174.0
+    optionalDependencies:
+      drizzle-orm: 0.45.4(bun-types@1.4.5)
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     optional: true

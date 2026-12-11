@@ -23,8 +23,8 @@ interface Selection {
   pathsAllowNotExist?: boolean;
 }
 
-function setup(t: TestContext) {
-  const db = seedCommits(t, { a: "widgets", b: "widgets" });
+async function setup(t: TestContext) {
+  const db = await seedCommits(t, { a: "widgets", b: "widgets" });
   const mod = { slug: "example", name: "widgets" };
   const blobs = new Map(
     Object.entries(files).flatMap(([id, paths]) =>
@@ -76,7 +76,8 @@ const cases: Array<[string, Selection, string[]]> = [
 ];
 for (const [name, selection, expected] of cases) {
   test(`download selects ${name}`, async (t) => {
-    const [result] = await setup(t)(selection);
+    const download = await setup(t);
+    const [result] = await download(selection);
     expect(
       result.files.map(({ path, content }) => [path, Buffer.from(content).toString()]),
     ).toStrictEqual(expected.map((path) => [path, path]));
@@ -84,14 +85,15 @@ for (const [name, selection, expected] of cases) {
 }
 
 test("download rejects a requested path that has no match after type filtering", async (t) => {
-  const download = setup(t);
+  const download = await setup(t);
   await expect(download({ fileTypes: ["proto"], paths: ["README.md"] })).rejects.toThrow(
     expect.objectContaining({ name: NotFoundError.name, message: "Requested path not found" }),
   );
 });
 
 test("download applies each batch value to its own commit and selection", async (t) => {
-  const results = await setup(t)(
+  const download = await setup(t);
+  const results = await download(
     { id: "b", fileTypes: ["doc"] },
     { id: "a", paths: ["nested/a.proto"] },
   );
