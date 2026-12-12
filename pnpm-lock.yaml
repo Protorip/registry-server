@@ -196,9 +196,6 @@ importers:
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(bun-types@1.4.5)
-      hono:
-        specifier: ^4.13.19
-        version: 4.13.19
       protobufjs:
         specifier: ^8.0.1
         version: 8.8.1
@@ -218,6 +215,9 @@ importers:
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.2
+      hono:
+        specifier: ^4.13.19
+        version: 4.13.19
       s3rver:
         specifier: 3.7.1
         version: 3.7.1(supports-color@5.5.0)

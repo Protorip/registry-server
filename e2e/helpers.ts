@@ -9,7 +9,9 @@ import S3rver from "s3rver";
 import { serve } from "@hono/node-server";
 import type { TestContext } from "vitest";
 import {
-  createRegistryHandler,
+  allowAll,
+  createRegistryApp,
+  staticTokens,
   type StaticTokenEntry,
   type StorageConfig,
 } from "@protorip/registry-server";
@@ -109,14 +111,16 @@ export async function startRegistry(
   }
   let handler: (request: Request) => Response | Promise<Response>;
   if (entry === "embedded Node") {
-    const registry = createRegistryHandler({
+    const registry = createRegistryApp({
       database: sqlite(dbPath),
       storage,
-      auth: mode === "none" ? { mode } : { mode, tokens, allowPublicModules },
+      allowPublicModules: mode === "none" || allowPublicModules,
+      authorize:
+        mode === "none" ? allowAll() : staticTokens({ tokens, allowPublicReads: allowPublicModules }),
       logger() {},
     });
     t.onTestFinished(() => registry.close());
-    handler = registry.fetch;
+    handler = registry.app.fetch;
   } else {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -141,7 +145,9 @@ export async function startRegistry(
       env.REGISTRY_TEST_CONFIG = JSON.stringify({
         dbPath,
         storage,
-        auth: mode === "none" ? { mode } : { mode, tokens, allowPublicModules },
+        mode,
+        tokens,
+        allowPublicModules,
       });
     }
     const docker = entry === "docker";

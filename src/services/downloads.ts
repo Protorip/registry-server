@@ -1,6 +1,6 @@
 import { NotFoundError } from "../errors.js";
 import { eq } from "drizzle-orm";
-import type { Actor } from "../auth.js";
+import type { Authorize } from "../auth.js";
 import { required, type RegistryDb } from "../db.js";
 import { commits } from "../schema.js";
 import { filePrefix, isMissingBlob, type BlobStore } from "../storage.js";
@@ -15,13 +15,13 @@ interface DownloadSelection {
   pathsAllowNotExist: boolean;
 }
 
-export function createDownloads(db: RegistryDb, blobs: BlobStore, allowPublic: boolean) {
-  const { resolve } = createAccess(createRefs(db), allowPublic);
+export function createDownloads(db: RegistryDb, blobs: BlobStore) {
+  const { resolve } = createAccess(createRefs(db));
   return {
-    async download(values: DownloadSelection[], actor: Actor | undefined) {
+    async download(values: DownloadSelection[], authorize: Authorize) {
       const contents = [];
       for (const value of values) {
-        const { row, mod } = await resolve(actor, value.resourceRef, true);
+        const { row, mod } = await resolve(authorize, value.resourceRef, true);
         const commit = required(row, "Commit not found");
         const prefix = filePrefix(mod, commit.id);
         const commitExists = () =>

@@ -10,13 +10,13 @@ test("label history orders assignments, skips archive events, and starts at the 
     c: "widgets",
     unassigned: "widgets",
   });
-  const labels = createLabels(db, false);
-  const label = await assignLabel(db, "widgets", "release", "a", actor.name, 1);
+  const labels = createLabels(db);
+  const label = await assignLabel(db, "widgets", "release", "a", "operator", 1);
   const labelRef = { case: "id", value: label.id } as const;
   await labels.archiveLabels([labelRef], actor);
   await labels.unarchiveLabels([labelRef], actor);
-  await assignLabel(db, "widgets", "release", "b", actor.name, 2);
-  await assignLabel(db, "widgets", "release", "c", actor.name, 3);
+  await assignLabel(db, "widgets", "release", "b", "operator", 2);
+  await assignLabel(db, "widgets", "release", "c", "operator", 3);
 
   const history = async (options: Partial<Parameters<typeof labels.listLabelHistory>[0]> = {}) => {
     const result = await labels.listLabelHistory(

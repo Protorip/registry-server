@@ -5,7 +5,7 @@ import { UploadService } from "../gen/buf/registry/module/v1/upload_service_pb.j
 import type { createDownloads, DownloadFileType } from "../services/downloads.js";
 import type { createUpload } from "../services/uploads.js";
 import { commitMessage } from "../wire.js";
-import { parseRef, parseResourceRef, type GetActor } from "./inputs.js";
+import { parseRef, parseResourceRef, type GetAuthorize } from "./inputs.js";
 
 function mapFileType(fileType: FileType): DownloadFileType {
   switch (fileType) {
@@ -24,7 +24,7 @@ export function registerTransfers(
   router: ConnectRouter,
   upload: ReturnType<typeof createUpload>,
   downloads: ReturnType<typeof createDownloads>,
-  getActor: GetActor,
+  getAuthorize: GetAuthorize,
 ) {
   router.service(UploadService, {
     async upload(req, ctx) {
@@ -38,7 +38,7 @@ export function registerTransfers(
             sourceControlUrl,
           })),
         },
-        getActor(ctx),
+        getAuthorize(ctx),
         new URL(ctx.url).host,
       );
       return { commits: commits.map(({ row, mod }) => commitMessage(row, mod)) };
@@ -53,7 +53,7 @@ export function registerTransfers(
           paths,
           pathsAllowNotExist,
         })),
-        getActor(ctx),
+        getAuthorize(ctx),
       );
       return {
         contents: contents.map(({ row, mod, files }) => ({

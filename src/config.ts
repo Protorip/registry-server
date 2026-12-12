@@ -1,3 +1,5 @@
+import type { Context } from "hono";
+import type { Authorizer, AuthorizerFn } from "./auth.js";
 import type { GcsObjectStoreConfig } from "@puddledb/puddle";
 import type { RegistryDb } from "./db.js";
 
@@ -37,17 +39,11 @@ export interface RegistryDatabase {
   close(): void | Promise<void>;
 }
 
-export interface RegistryConfig {
+export interface RegistryConfig<TContext = Context> {
   database: RegistryDatabase;
   storage: StorageConfig;
-  auth:
-    | { mode: "none" }
-    | {
-        mode: "static";
-        tokens?: StaticTokenEntry[];
-        tokensFile?: string;
-        allowPublicModules?: boolean;
-      };
+  authorize: AuthorizerFn<TContext> | Authorizer<TContext>;
+  allowPublicModules?: boolean;
   allowedScopes?: string[];
   limits?: { maxFileBytes?: number; maxCommitBytes?: number; maxFilesPerCommit?: number };
   logger?: RegistryLogger;

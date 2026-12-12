@@ -44,7 +44,6 @@ async function setup(t: TestContext) {
       deletePrefix: vi.fn(),
       close: vi.fn(),
     },
-    false,
   );
   const download = (...selections: Selection[]) =>
     service.download(

@@ -2,7 +2,8 @@ import { UnauthenticatedError, PermissionDeniedError } from "./errors.js";
 import { ConfigurationError } from "./config.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import type { RegistryConfig, RegistryLogger, StaticTokenEntry, TokenRole } from "./config.js";
+import type { Context } from "hono";
+import type { RegistryLogger, StaticTokenEntry, TokenRole } from "./config.js";
 
 export const tokenPrefix = "psr_";
 
@@ -34,10 +35,73 @@ export function parseTokens(input: string): StaticTokenEntry[] {
     });
 }
 
-export interface Actor {
-  name: string;
-  role: TokenRole;
-  scopes: string[];
+export type ModuleVisibilityName = "public" | "private";
+
+export interface AuthRpc {
+  service: string;
+  method: string;
+}
+
+interface ModuleTarget {
+  scope: string;
+  module: string;
+  visibility: ModuleVisibilityName;
+}
+
+type AuthInput =
+  | { action: "identity.read" }
+  | { action: "owner.read"; scope?: string; visibility?: ModuleVisibilityName }
+  | { action: "module.list" }
+  | ({ action: "module.read" } & ModuleTarget)
+  | ({ action: "module.create"; defaultLabelName: string } & ModuleTarget)
+  | ({
+      action: "module.update";
+      changes: {
+        visibility?: ModuleVisibilityName;
+        deprecated?: boolean;
+        defaultLabelName?: string;
+        description?: string;
+        url?: string;
+      };
+    } & ModuleTarget)
+  | ({ action: "module.delete" } & ModuleTarget)
+  | ({ action: "module.upload"; labels: string[] } & ModuleTarget)
+  | ({ action: "label.update"; label: string; commitId: string } & ModuleTarget)
+  | ({ action: "label.archive"; label: string } & ModuleTarget)
+  | ({ action: "label.unarchive"; label: string } & ModuleTarget);
+
+export type AuthRequest = { rpc: AuthRpc } & AuthInput;
+export type AuthAction = AuthRequest["action"];
+
+const tokenRoles: Record<AuthAction, TokenRole> = {
+  "identity.read": "read",
+  "owner.read": "read",
+  "module.list": "read",
+  "module.read": "read",
+  "module.create": "admin",
+  "module.update": "admin",
+  "module.delete": "admin",
+  "module.upload": "write",
+  "label.update": "write",
+  "label.archive": "write",
+  "label.unarchive": "write",
+};
+
+export type AuthResult = { actor?: string } | void;
+export type AuthorizerFn<TContext = Context> = (
+  ctx: TContext,
+  req: AuthRequest,
+) => AuthResult | Promise<AuthResult>;
+
+export interface Authorizer<TContext = Context> {
+  authorize: AuthorizerFn<TContext>;
+  close?(): void | Promise<void>;
+}
+
+export type Authorize = (req: AuthInput) => Promise<AuthResult>;
+
+export function allowAll(actor = "anonymous"): Authorizer<Context> {
+  return { authorize: () => ({ actor }) };
 }
 
 function tokenMap(entries: StaticTokenEntry[]) {
@@ -72,16 +136,24 @@ function tokenMap(entries: StaticTokenEntry[]) {
   });
 }
 
-export function createAuth(config: RegistryConfig["auth"], log: RegistryLogger) {
-  if (config.mode === "none") {
-    return {
-      allowPublic: true,
-      authenticate: () => ({ name: "anonymous", role: "admin", scopes: ["*"] }) as Actor,
-      close() {},
-    };
-  }
-  if (config.mode !== "static") throw new ConfigurationError("AUTH_MODE must be static or none");
-  const file = config.tokensFile;
+export function staticTokens({
+  tokens,
+  tokensFile: file,
+  allowPublicReads = false,
+  logger,
+}: {
+  tokens?: StaticTokenEntry[];
+  tokensFile?: string;
+  allowPublicReads?: boolean;
+  logger?: RegistryLogger;
+}): Authorizer<Context> {
+  const log: RegistryLogger = (level, event) => {
+    try {
+      logger?.(level, event);
+    } catch {
+      // Logging must not affect token reloads.
+    }
+  };
   let entries: ReturnType<typeof tokenMap>;
   let version: string | undefined;
   const reload = (initial: boolean, force: boolean) => {
@@ -90,7 +162,7 @@ export function createAuth(config: RegistryConfig["auth"], log: RegistryLogger) 
       const nextVersion = stat ? `${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}` : undefined;
       if (!force && version === nextVersion) return;
       const next = tokenMap([
-        ...(config.tokens ?? []),
+        ...(tokens ?? []),
         ...(file ? parseTokens(readFileSync(file, "utf8")) : []),
       ]);
       if (!next.length) throw new ConfigurationError("AUTH_MODE=static requires tokens");
@@ -121,36 +193,43 @@ export function createAuth(config: RegistryConfig["auth"], log: RegistryLogger) 
   const signal = () => reload(false, true);
   if (file) process.on("SIGHUP", signal);
   const timer = file ? setInterval(() => reload(false, false), 1000).unref() : undefined;
+  const verified = new WeakMap<Request, ReturnType<typeof tokenMap>[number]["actor"] | null>();
   return {
-    allowPublic: config.allowPublicModules ?? false,
-    authenticate(header: string | null) {
-      if (!header) return undefined;
-      const match = /^Bearer ([^\s,]+)$/i.exec(header);
-      if (!match?.[1].startsWith(tokenPrefix)) throw new UnauthenticatedError("Invalid token");
-      const digest = hashToken(match[1]);
-      const actor = entries.find((entry) => timingSafeEqual(entry.digest, digest))?.actor;
-      if (!actor) throw new UnauthenticatedError("Invalid token");
-      return actor;
+    authorize(c, req) {
+      const request = c.req.raw;
+      const header = request.headers.get("authorization");
+      let actor = verified.get(request);
+      if (header && actor === undefined) {
+        const match = /^Bearer ([^\s,]+)$/i.exec(header);
+        actor = null;
+        if (match?.[1].startsWith(tokenPrefix)) {
+          const digest = hashToken(match[1]);
+          actor = entries.find((entry) => timingSafeEqual(entry.digest, digest))?.actor ?? null;
+        }
+        verified.set(request, actor);
+      }
+      if (actor === null) throw new UnauthenticatedError("Invalid token");
+      if (
+        allowPublicReads &&
+        (req.action === "module.list" ||
+          (req.action === "module.read" && req.visibility === "public") ||
+          (req.action === "owner.read" && req.visibility !== "private"))
+      ) {
+        return actor && { actor: actor.name };
+      }
+      if (!actor) throw new UnauthenticatedError("Authentication required");
+      const scope = "scope" in req ? req.scope : undefined;
+      if (
+        roles[actor.role] < roles[tokenRoles[req.action]] ||
+        (scope && !actor.scopes.includes("*") && !actor.scopes.includes(scope))
+      ) {
+        throw new PermissionDeniedError("Token lacks permission");
+      }
+      return { actor: actor.name };
     },
     close() {
       if (file) process.off("SIGHUP", signal);
       clearInterval(timer);
     },
   };
-}
-
-export function authorize(
-  actor: Actor | undefined,
-  role: TokenRole,
-  scope?: string,
-  publicRead = false,
-) {
-  if (role === "read" && publicRead) return;
-  if (!actor) throw new UnauthenticatedError("Authentication required");
-  if (
-    roles[actor.role] < roles[role] ||
-    (scope && !actor.scopes.includes("*") && !actor.scopes.includes(scope))
-  ) {
-    throw new PermissionDeniedError("Token lacks permission");
-  }
 }

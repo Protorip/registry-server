@@ -27,7 +27,7 @@ test("a diamond graph returns each commit once and preserves all dependency edge
     )
     .run();
 
-  const graph = await createCommits(db, false).getGraph([{ case: "id", value: "a" }], actor);
+  const graph = await createCommits(db).getGraph([{ case: "id", value: "a" }], actor);
   expect(graph.commits.map(({ row }) => row.id).sort()).toStrictEqual(["a", "b", "c", "d"]);
   expect(
     graph.edges.map(({ fromCommitId, toCommitId }) => `${fromCommitId}->${toCommitId}`).sort(),
@@ -39,19 +39,19 @@ const widgets = { case: "name", value: { owner: "example", module: "widgets" } }
 
 test("commit lookup resolves a label and an ID in request order", async (t) => {
   const db = await seedCommits(t, { a: "widgets", b: "widgets" });
-  await assignLabel(db, "widgets", "release", "b", actor.name, 1);
+  await assignLabel(db, "widgets", "release", "b", "operator", 1);
   const release: ResourceRef = {
     ...widgets,
     value: { ...widgets.value, child: { case: "labelName", value: "release" } },
   };
-  const rows = await createCommits(db, false).getCommits([release, byId("a")], actor);
+  const rows = await createCommits(db).getCommits([release, byId("a")], actor);
   expect(rows.map(({ row }) => row.id)).toStrictEqual(["b", "a"]);
 });
 
 test("commit lookup rejects a batch containing an unknown commit", async (t) => {
   const db = await seedCommits(t, { a: "widgets" });
   await expect(
-    createCommits(db, false).getCommits([byId("a"), byId("missing")], actor),
+    createCommits(db).getCommits([byId("a"), byId("missing")], actor),
   ).rejects.toThrow(NotFoundError);
 });
 
@@ -62,7 +62,7 @@ const orders: Array<[TimeOrder, string[]]> = [
 for (const [order, expected] of orders) {
   test(`commit listing pages consistently through timestamp ties for ${order}`, async (t) => {
     const db = await seedCommits(t, { b: "widgets", a: "widgets", c: "widgets", d: "another" });
-    const service = createCommits(db, false);
+    const service = createCommits(db);
     const list = (pageToken: string) =>
       service.listCommits(
         { resourceRef: widgets, order, idQuery: "", pageSize: 2, pageToken },

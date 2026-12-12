@@ -1,11 +1,11 @@
 import type { HandlerContext } from "@connectrpc/connect";
-import type { Actor } from "../auth.js";
+import type { Authorize } from "../auth.js";
 import type { TimeOrder } from "../db.js";
 import { ListLabelsRequest_Order } from "../gen/buf/registry/module/v1/label_service_pb.js";
 import type { ResourceRef as ProtoResourceRef } from "../gen/buf/registry/module/v1/resource_pb.js";
 import type { Ref, ResourceRef } from "../services/refs.js";
 
-export type GetActor = (ctx: HandlerContext) => Actor | undefined;
+export type GetAuthorize = (ctx: HandlerContext) => Authorize;
 
 export function parseRef<T>(ref?: { value: Ref<T> }): Ref<T> | undefined {
   return ref?.value;

@@ -1,36 +1,36 @@
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import type { ConnectRouter, HandlerContext } from "@connectrpc/connect";
-import { authorize } from "../auth.js";
+import { UnauthenticatedError } from "../errors.js";
 import { AuthnService } from "../gen/buf/alpha/registry/v1alpha1/authn_pb.js";
 import { OwnerService } from "../gen/buf/registry/owner/v1/owner_service_pb.js";
 import { UserService } from "../gen/buf/registry/owner/v1/user_service_pb.js";
 import type { createOwners } from "../services/owners.js";
-import { parseRef, type GetActor } from "./inputs.js";
+import { parseRef, type GetAuthorize } from "./inputs.js";
 
 export function registerIdentity(
   router: ConnectRouter,
   owners: ReturnType<typeof createOwners>,
-  getActor: GetActor,
+  getAuthorize: GetAuthorize,
 ) {
-  function currentUserName(ctx: HandlerContext) {
-    const actor = getActor(ctx);
-    authorize(actor, "read");
-    return actor!.name;
+  async function currentUserName(ctx: HandlerContext) {
+    const result = await getAuthorize(ctx)({ action: "identity.read" });
+    if (!result?.actor?.trim()) throw new UnauthenticatedError("Authentication required");
+    return result.actor;
   }
 
   router.service(AuthnService, {
     async getCurrentUser(_, ctx) {
-      return { user: { username: currentUserName(ctx) } };
+      return { user: { username: await currentUserName(ctx) } };
     },
   });
 
-  router.rpc(UserService.method.getCurrentUser, (_, ctx) => ({
-    user: { name: currentUserName(ctx) },
+  router.rpc(UserService.method.getCurrentUser, async (_, ctx) => ({
+    user: { name: await currentUserName(ctx) },
   }));
 
   router.service(OwnerService, {
     async getOwners(req, ctx) {
-      const rows = await owners.getOwners(req.ownerRefs.map(parseRef), getActor(ctx));
+      const rows = await owners.getOwners(req.ownerRefs.map(parseRef), getAuthorize(ctx));
       return {
         owners: rows.map((owner) => ({
           value: {

@@ -2,13 +2,22 @@ import { AmbiguousWriteError } from "@puddledb/puddle";
 import { InvalidArgumentError, FailedPreconditionError, AbortedError } from "../errors.js";
 import { orderUpload } from "../upload-order.js";
 import { and, eq } from "drizzle-orm";
-import { commits, commitDependencies, labels } from "../schema.js";
-import { authorize, type Actor } from "../auth.js";
+import { commits, commitDependencies } from "../schema.js";
+import type { Authorize } from "../auth.js";
 import type { RegistryConfig, RegistryLogger } from "../config.js";
 import { newId, required, type CommitRow, type ModuleRow, type RegistryDb } from "../db.js";
 import { computeB5Digest } from "../digest.js";
 import { assignLabel } from "./labels.js";
-import { createAccess, createRefs, type ModuleRef, type ScopedLabelRef } from "./refs.js";
+import {
+  createAccess,
+  createRefs,
+  findModuleLabel,
+  moduleTarget,
+  recheckLabel,
+  recheckModule,
+  type ModuleRef,
+  type ScopedLabelRef,
+} from "./refs.js";
 import { filePrefix, type BlobStore } from "../storage.js";
 import { validateFiles } from "../upload-validation.js";
 
@@ -33,31 +42,46 @@ export function createUpload(
   db: RegistryDb,
   blobs: BlobStore,
   limits: RegistryConfig["limits"],
-  allowPublic: boolean,
   log: RegistryLogger,
 ) {
   const refs = createRefs(db);
-  const { access } = createAccess(refs, allowPublic);
+  const { access } = createAccess(refs);
   return async function upload(
     req: { contents: UploadContent[]; depCommitIds: string[] },
-    actor: Actor | undefined,
+    authorize: Authorize,
     registryHost: string,
   ) {
-    authorize(actor, "write");
     const external: Array<{ row: CommitRow; mod: ModuleRow }> = [];
     for (const id of new Set(req.depCommitIds)) {
       const dep = await refs.commitById(id);
-      access(actor, dep.mod);
+      await access(authorize, dep.mod);
       external.push(dep);
     }
     const now = Date.now();
     const contents = [];
     for (const content of req.contents) {
       const mod = await refs.module(content.moduleRef);
-      authorize(actor, "write", mod.slug);
+      const targets: { name: string; id?: string }[] = [];
+      const usesDefaultLabel = content.scopedLabelRefs.length === 0;
+      for (const ref of content.scopedLabelRefs) {
+        if (ref?.case === "name") {
+          targets.push({ name: ref.value });
+        } else {
+          const id = required(ref?.value, "Label ref required", InvalidArgumentError);
+          const label = required(await findModuleLabel(db, mod.id, id), "Label not found");
+          targets.push({ name: label.name, id });
+        }
+      }
+      if (usesDefaultLabel) targets.push({ name: mod.default_label_name });
+      const result = await authorize({
+        action: "module.upload",
+        ...moduleTarget(mod),
+        labels: targets.map(({ name }) => name),
+      });
+      const actor = result?.actor || "anonymous";
       if (mod.deprecated) throw new FailedPreconditionError("Module is deprecated");
       validateFiles(content.files, limits);
-      contents.push({ ...content, mod });
+      contents.push({ ...content, mod, actor, targets, usesDefaultLabel });
     }
     if (new Set(contents.map(({ mod }) => mod.id)).size !== contents.length) {
       throw new InvalidArgumentError("Upload contains duplicate modules");
@@ -68,17 +92,19 @@ export function createUpload(
     >();
     const prepared: Array<{
       mod: ModuleRow;
+      actor: string;
       row: CommitRow;
       dependencies: Array<{ row: CommitRow; mod: ModuleRow }>;
       existing: CommitRow | undefined;
       files: UploadContent["files"];
-      labelRefs: UploadContent["scopedLabelRefs"];
+      targets: (typeof contents)[number]["targets"];
+      usesDefaultLabel: boolean;
     }> = [];
     for (const { content, dependencies: siblings } of orderUpload(
       contents,
       (message) => new InvalidArgumentError(message),
     )) {
-      const { mod } = content;
+      const { mod, actor } = content;
       const dependencies = [
         ...new Map(
           [...external, ...siblings.map((sibling) => published.get(sibling)!)].map((dependency) => [
@@ -96,61 +122,47 @@ export function createUpload(
         digest_value: digest,
         digest_type: B5_DIGEST_TYPE,
         create_time: now,
-        created_by_user_id: actor!.name,
+        created_by_user_id: actor,
         source_control_url: content.sourceControlUrl || null,
       };
       published.set(content, { row, mod });
       prepared.push({
         mod,
+        actor,
         row,
         dependencies,
         existing,
         files: content.files,
-        labelRefs: content.scopedLabelRefs,
+        targets: content.targets,
+        usesDefaultLabel: content.usesDefaultLabel,
       });
     }
-    const written: string[] = [];
+    const written: { prefix: string; actor: string }[] = [];
     try {
       for (const entry of prepared) {
         if (entry.existing) continue;
         const prefix = filePrefix(entry.mod, entry.row.id);
-        written.push(prefix);
+        written.push({ prefix, actor: entry.actor });
         for (const file of entry.files) await blobs.put(prefix + file.path, file.content);
       }
       await db.transaction(
         async (tx) => {
           const txRefs = createRefs(tx);
-          for (const { row } of external) await txRefs.commitById(row.id);
-          for (const { mod, row, existing, labelRefs, dependencies } of prepared) {
-            const currentModule = await txRefs.module({ case: "id", value: mod.id });
+          for (const { row, mod } of external) {
+            await txRefs.commitById(row.id);
+            await recheckModule(txRefs, mod);
+          }
+          for (const { mod, actor, row, existing, targets, usesDefaultLabel, dependencies } of prepared) {
+            const currentModule = await recheckModule(txRefs, mod);
             if (currentModule.deprecated) throw new FailedPreconditionError("Module is deprecated");
             const current = await findCommit(tx, mod.id, row.digest_value);
             if (current?.id !== existing?.id)
               throw new AbortedError("Commit changed during upload. Retry the upload.");
-            const names = [];
-            for (const ref of labelRefs) {
-              if (ref?.case === "name") {
-                names.push(ref.value);
-              } else {
-                names.push(
-                  required(
-                    await tx
-                      .select()
-                      .from(labels)
-                      .where(
-                        and(
-                          eq(labels.module_id, mod.id),
-                          eq(
-                            labels.id,
-                            required(ref?.value, "Label ref required", InvalidArgumentError),
-                          ),
-                        ),
-                      )
-                      .get(),
-                    "Label not found",
-                  ).name,
-                );
-              }
+            if (usesDefaultLabel && currentModule.default_label_name !== mod.default_label_name) {
+              throw new AbortedError("Default label changed during upload. Retry the upload.");
+            }
+            for (const { name, id } of targets) {
+              if (id !== undefined) await recheckLabel(tx, mod.id, id, name);
             }
             if (!existing) {
               await tx.insert(commits).values(row).run();
@@ -168,19 +180,19 @@ export function createUpload(
                   .run();
               }
             }
-            for (const name of names.length ? names : [currentModule.default_label_name])
-              await assignLabel(tx, mod.id, name, row.id, actor!.name, now);
+            for (const { name } of targets)
+              await assignLabel(tx, mod.id, name, row.id, actor, now);
           }
         },
         { behavior: "immediate" },
       );
     } catch (error) {
       if (!(error instanceof AmbiguousWriteError)) {
-        for (const prefix of written) {
+        for (const { prefix, actor } of written) {
           await blobs
             .deletePrefix(prefix)
             .catch(() =>
-              log("error", { event: "blob_cleanup_failed", prefix, actor: actor!.name }),
+              log("error", { event: "blob_cleanup_failed", prefix, actor }),
             );
         }
       }

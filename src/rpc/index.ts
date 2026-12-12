@@ -10,7 +10,7 @@ import { createUpload } from "../services/uploads.js";
 import type { BlobStore } from "../storage.js";
 import { registerCommits } from "./commits.js";
 import { registerIdentity } from "./identity.js";
-import type { GetActor } from "./inputs.js";
+import type { GetAuthorize } from "./inputs.js";
 import { registerLabels } from "./labels.js";
 import { registerModules } from "./modules.js";
 import { registerTransfers } from "./transfers.js";
@@ -19,23 +19,22 @@ export function registerServices(
   router: ConnectRouter,
   db: RegistryDb,
   blobs: BlobStore,
-  config: RegistryConfig,
-  allowPublic: boolean,
-  getActor: GetActor,
+  config: Pick<RegistryConfig, "allowedScopes" | "allowPublicModules" | "limits">,
+  getAuthorize: GetAuthorize,
   log: RegistryLogger,
 ) {
-  registerIdentity(router, createOwners(db, allowPublic), getActor);
+  registerIdentity(router, createOwners(db), getAuthorize);
   registerModules(
     router,
-    createModules(db, blobs, config.allowedScopes, allowPublic, log),
-    getActor,
+    createModules(db, blobs, config.allowedScopes, config.allowPublicModules ?? false, log),
+    getAuthorize,
   );
-  registerLabels(router, createLabels(db, allowPublic), getActor);
-  registerCommits(router, createCommits(db, allowPublic), getActor);
+  registerLabels(router, createLabels(db), getAuthorize);
+  registerCommits(router, createCommits(db), getAuthorize);
   registerTransfers(
     router,
-    createUpload(db, blobs, config.limits, allowPublic, log),
-    createDownloads(db, blobs, allowPublic),
-    getActor,
+    createUpload(db, blobs, config.limits, log),
+    createDownloads(db, blobs),
+    getAuthorize,
   );
 }

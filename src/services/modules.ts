@@ -3,18 +3,19 @@ import {
   FailedPreconditionError,
   InvalidArgumentError,
   PermissionDeniedError,
+  UnauthenticatedError,
 } from "../errors.js";
 import { and, eq } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { ModuleVisibility } from "../gen/buf/registry/module/v1/module_pb.js";
-import { createOwners } from "./owners.js";
-import { authorize, type Actor } from "../auth.js";
+import type { Authorize } from "../auth.js";
 import type { RegistryConfig, RegistryLogger } from "../config.js";
 import {
   newId,
   page,
   required,
   timeOrder,
+  type ModuleRow,
   type PageOptions,
   type RegistryDb,
   type TimeOrder,
@@ -25,6 +26,9 @@ import {
   createAccess,
   createRefs,
   moduleQuery,
+  moduleTarget,
+  moduleVisibility,
+  recheckModule,
   PUBLIC_MODULE_VISIBILITY,
   type ModuleRef,
   type OwnerRef,
@@ -56,59 +60,72 @@ export function createModules(
   log: RegistryLogger,
 ) {
   const refs = createRefs(db);
-  const { access } = createAccess(refs, allowPublic);
-  const { getOwners } = createOwners(db, allowPublic);
+  const { access } = createAccess(refs);
   function visibility(value: number) {
     if (value === PUBLIC_MODULE_VISIBILITY && !allowPublic)
       throw new PermissionDeniedError("Public modules are disabled");
     return value;
   }
   return {
-    async getModules(moduleRefs: (ModuleRef | undefined)[], actor: Actor | undefined) {
+    async getModules(moduleRefs: (ModuleRef | undefined)[], authorize: Authorize) {
       const result = [];
-      for (const ref of moduleRefs) result.push(access(actor, await refs.module(ref)));
+      for (const ref of moduleRefs) result.push(await access(authorize, await refs.module(ref)));
       return result;
     },
     async listModules(
       req: PageOptions & { ownerRefs: (OwnerRef | undefined)[]; order: TimeOrder },
-      actor: Actor | undefined,
+      authorize: Authorize,
     ) {
-      authorize(actor, "read", undefined, allowPublic);
-      const owners = new Set((await getOwners(req.ownerRefs, actor)).map((scope) => scope.id));
-      const rows = (
-        await moduleQuery(db)
-          .orderBy(...timeOrder(req.order, modules))
-          .all()
-      ).filter(
-        (mod) =>
-          (!owners.size || owners.has(mod.scope_id)) &&
-          ((allowPublic && mod.visibility === PUBLIC_MODULE_VISIBILITY) ||
-            actor?.scopes.includes("*") ||
-            actor?.scopes.includes(mod.slug)),
-      );
+      await authorize({ action: "module.list" });
+      const owners = new Set<string>();
+      for (const ref of req.ownerRefs) {
+        owners.add(required(await refs.owner(ref), "Owner not found").id);
+      }
+      const candidates = await moduleQuery(db).orderBy(...timeOrder(req.order, modules)).all();
+      const rows = [];
+      for (const mod of candidates) {
+        if (owners.size && !owners.has(mod.scope_id)) continue;
+        try {
+          await access(authorize, mod);
+          rows.push(mod);
+        } catch (error) {
+          if (!(error instanceof PermissionDeniedError || error instanceof UnauthenticatedError)) {
+            throw error;
+          }
+        }
+      }
       return page(rows, req);
     },
-    async createModules(values: CreateModule[], actor: Actor | undefined) {
-      authorize(actor, "admin");
+    async createModules(values: CreateModule[], authorize: Authorize) {
+      const targets: { value: CreateModule; slug: string; visibilityValue: number }[] = [];
+      for (const value of values) {
+        const scope = await refs.owner(value.ownerRef);
+        const slug = required(
+          scope?.slug ?? (value.ownerRef?.case === "name" ? value.ownerRef.value : undefined),
+          "Owner not found",
+        );
+        const requestedVisibility = value.visibility === ModuleVisibility.UNSPECIFIED
+          ? ModuleVisibility.PRIVATE
+          : value.visibility;
+        await authorize({
+          action: "module.create",
+          scope: slug,
+          module: value.name,
+          visibility: moduleVisibility(requestedVisibility),
+          defaultLabelName: value.defaultLabelName || "main",
+        });
+        if (allowedScopes && !allowedScopes.includes(slug)) {
+          throw new PermissionDeniedError("Scope is not allowed");
+        }
+        targets.push({ value, slug, visibilityValue: visibility(requestedVisibility) });
+      }
       return db.transaction(
         async (tx) => {
           const refs = createRefs(tx);
           const created = [];
-          for (const value of values) {
+          for (const { value, slug, visibilityValue } of targets) {
             const scope = await refs.owner(value.ownerRef);
-            const slug = required(
-              scope?.slug ?? (value.ownerRef?.case === "name" ? value.ownerRef.value : undefined),
-              "Owner not found",
-            );
-            authorize(actor, "admin", slug);
-            if (allowedScopes && !allowedScopes.includes(slug)) {
-              throw new PermissionDeniedError("Scope is not allowed");
-            }
-            const visibilityValue = visibility(
-              value.visibility === ModuleVisibility.UNSPECIFIED
-                ? ModuleVisibility.PRIVATE
-                : value.visibility,
-            );
+            if (value.ownerRef?.case === "id") required(scope, "Owner not found");
             const now = Date.now();
             const scopeId = scope?.id ?? newId();
             if (!scope)
@@ -153,14 +170,38 @@ export function createModules(
         { behavior: "immediate" },
       );
     },
-    async updateModules(values: UpdateModule[], actor: Actor | undefined) {
-      authorize(actor, "admin");
+    async updateModules(values: UpdateModule[], authorize: Authorize) {
+      const targets: { value: UpdateModule; id: string }[] = [];
+      const originals = new Map<string, ModuleRow>();
+      const projectedVisibility = new Map<string, number>();
+      for (const value of values) {
+        const mod = await refs.module(value.moduleRef);
+        const original = originals.get(mod.id) ?? mod;
+        const { visibility: nextVisibility, deprecated, defaultLabelName, description, url } = value;
+        await authorize({
+          action: "module.update",
+          ...moduleTarget(original, projectedVisibility.get(mod.id)),
+          changes: {
+            ...(nextVisibility !== undefined && { visibility: moduleVisibility(nextVisibility) }),
+            ...(deprecated !== undefined && { deprecated }),
+            ...(defaultLabelName !== undefined && { defaultLabelName }),
+            ...(description !== undefined && { description }),
+            ...(url !== undefined && { url }),
+          },
+        });
+        if (nextVisibility !== undefined) {
+          projectedVisibility.set(mod.id, visibility(nextVisibility));
+        }
+        originals.set(mod.id, original);
+        targets.push({ value, id: mod.id });
+      }
       return db.transaction(
         async (tx) => {
           const refs = createRefs(tx);
           const updated = [];
-          for (const value of values) {
-            const mod = access(actor, await refs.module(value.moduleRef), "admin");
+          for (const mod of originals.values()) await recheckModule(refs, mod);
+          for (const { value, id } of targets) {
+            const mod = await refs.module({ case: "id", value: id });
             if (value.defaultLabelName !== undefined) {
               if (value.defaultLabelName === "") {
                 throw new InvalidArgumentError("Default label name must not be empty");
@@ -179,8 +220,7 @@ export function createModules(
             const saved = (await tx
               .update(modules)
               .set({
-                visibility:
-                  value.visibility === undefined ? mod.visibility : visibility(value.visibility),
+                visibility: value.visibility ?? mod.visibility,
                 deprecated:
                   value.deprecated === undefined ? mod.deprecated : Number(value.deprecated),
                 description: value.description ?? mod.description,
@@ -198,14 +238,17 @@ export function createModules(
         { behavior: "immediate" },
       );
     },
-    async deleteModules(moduleRefs: (ModuleRef | undefined)[], actor: Actor | undefined) {
-      authorize(actor, "admin");
+    async deleteModules(moduleRefs: (ModuleRef | undefined)[], authorize: Authorize) {
+      const targets: ModuleRow[] = [];
+      for (const ref of moduleRefs) {
+        const mod = await refs.module(ref);
+        await authorize({ action: "module.delete", ...moduleTarget(mod) });
+        targets.push(mod);
+      }
       const prefixes = await db.transaction(
         async (tx) => {
           const refs = createRefs(tx);
-          const targets = [];
-          for (const ref of moduleRefs)
-            targets.push(access(actor, await refs.module(ref), "admin"));
+          for (const mod of targets) await recheckModule(refs, mod);
           const deletion = new Set(targets.map((mod) => mod.id));
           const prefixes: string[] = [];
           const source = alias(commits, "source");
