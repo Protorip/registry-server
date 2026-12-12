@@ -6,11 +6,11 @@ import { createBlobStore } from "../storage.js";
 import { actor, seedCommits } from "./test-fixtures.js";
 
 test("UpdateModules accepts only nonempty, unarchived default label names", async (t) => {
-  const db = seedCommits(t, { a: "widgets" });
+  const db = await seedCommits(t, { a: "widgets" });
   const labels = createLabels(db, false);
-  const archived = assignLabel(db, "widgets", "archived", "a", actor.name, 1);
+  const archived = await assignLabel(db, "widgets", "archived", "a", actor.name, 1);
   await labels.archiveLabels([{ case: "id", value: archived.id }], actor);
-  assignLabel(db, "widgets", "active", "a", actor.name, 1);
+  await assignLabel(db, "widgets", "active", "a", actor.name, 1);
 
   const service = createModules(
     db,

@@ -21,7 +21,7 @@ export function createDownloads(db: RegistryDb, blobs: BlobStore, allowPublic: b
     async download(values: DownloadSelection[], actor: Actor | undefined) {
       const contents = [];
       for (const value of values) {
-        const { row, mod } = resolve(actor, value.resourceRef, true);
+        const { row, mod } = await resolve(actor, value.resourceRef, true);
         const commit = required(row, "Commit not found");
         const prefix = filePrefix(mod, commit.id);
         const commitExists = () =>
@@ -29,7 +29,7 @@ export function createDownloads(db: RegistryDb, blobs: BlobStore, allowPublic: b
         try {
           const keys = (await blobs.listPrefix(prefix)).sort();
           if (!keys.length) {
-            if (!commitExists()) throw new NotFoundError("Commit not found");
+            if (!(await commitExists())) throw new NotFoundError("Commit not found");
             throw new Error(`Commit ${commit.id} files missing from storage`);
           }
           const candidates = keys
@@ -53,7 +53,7 @@ export function createDownloads(db: RegistryDb, blobs: BlobStore, allowPublic: b
             files.push({ path, content: await blobs.get(key) });
           contents.push({ row: commit, mod, files });
         } catch (error) {
-          if (isMissingBlob(error) && !commitExists()) {
+          if (isMissingBlob(error) && !(await commitExists())) {
             throw new NotFoundError("Commit not found");
           }
           throw error;

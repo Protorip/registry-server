@@ -10,6 +10,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import type { StorageConfig } from "./config.js";
+import { createGcsBlobStore } from "./gcs-storage.js";
 
 export interface BlobStore {
   get(key: string): Promise<Uint8Array>;
@@ -34,6 +35,7 @@ export function isMissingBlob(error: unknown): boolean {
 }
 
 export function createBlobStore(config: StorageConfig): BlobStore {
+  if (config.type === "gcs") return createGcsBlobStore(config);
   if (config.type === "fs") {
     const path = (key: string) => join(config.rootDir, ...key.split("/"));
     return {

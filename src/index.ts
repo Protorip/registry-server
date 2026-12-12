@@ -23,7 +23,7 @@ import { registerServices } from "./rpc/index.js";
 import { createBlobStore } from "./storage.js";
 
 export { ConfigurationError } from "./config.js";
-export { migrate } from "./driver.js";
+export { fromPuddleClient, migrate, type PuddleRegistryDatabase, type RegistryPuddleOptions } from "./driver.js";
 export type { RegistryDb } from "./db.js";
 export type {
   LogLevel,
@@ -146,9 +146,9 @@ export function createRegistryHandler(config: RegistryConfig): {
         pending.delete(done.promise);
       }
     });
-    app.on(["GET", "HEAD"], "/healthz", (c) => {
+    app.on(["GET", "HEAD"], "/healthz", async (c) => {
       try {
-        config.database.db.run("SELECT 1");
+        await config.database.db.run("SELECT 1");
       } catch {
         return c.body(null, 503);
       }

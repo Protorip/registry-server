@@ -5,20 +5,23 @@ import { commits, modules, scopes } from "../schema.js";
 
 export const actor: Actor = { name: "operator", role: "admin", scopes: ["*"] };
 
-export function seedCommits(t: TestContext, moduleForCommit: Record<string, string>) {
+export async function seedCommits(t: TestContext, moduleForCommit: Record<string, string>) {
   const database = sqlite(":memory:");
   t.onTestFinished(() => database.close());
   const { db } = database;
   const timestamps = { create_time: 1, update_time: 1 };
-  db.insert(scopes)
+  await db
+    .insert(scopes)
     .values({ id: "owner", name: "example", slug: "example", ...timestamps })
     .run();
   for (const name of new Set(Object.values(moduleForCommit))) {
-    db.insert(modules)
+    await db
+      .insert(modules)
       .values({ id: name, scope_id: "owner", name, visibility: 1, ...timestamps })
       .run();
   }
-  db.insert(commits)
+  await db
+    .insert(commits)
     .values(
       Object.entries(moduleForCommit).map(([id, module_id]) => ({
         id,

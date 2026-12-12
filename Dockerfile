@@ -23,7 +23,6 @@ COPY LICENSE NOTICE ./
 RUN mkdir /data && chown bun:bun /data
 USER bun
 ENV PORT=8080 DB_PATH=/data/registry.db FS_ROOT=/data/blobs
-VOLUME ["/data"]
 EXPOSE 8080
 HEALTHCHECK CMD ["bun", "-e", "try { const response = await fetch('http://127.0.0.1:' + (process.env.PORT?.trim() || 8080) + '/healthz'); process.exit(response.ok && (await response.json()).status === 'ok' ? 0 : 1); } catch { process.exit(1); }"]
 ENTRYPOINT ["bun", "/registry/dist/server.js"]

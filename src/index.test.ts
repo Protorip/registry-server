@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { expect, test, type TestContext } from "vitest";
+import { expect, test, vi, type TestContext } from "vitest";
 import { drizzleNode, sqlite } from "./node.js";
 import { createRegistryHandler, migrate } from "./index.js";
 
@@ -15,7 +15,7 @@ test("the core serves requests and closes its database adapter once", async () =
   try {
     client.exec("PRAGMA foreign_keys = ON");
     const db = drizzleNode(client);
-    migrate(db);
+    await migrate(db);
     let closeCalls = 0;
     const registry = createRegistryHandler({
       database: {
@@ -142,6 +142,23 @@ test("health checks bypass static authentication and report shutdown", async () 
   } finally {
     await registry.close();
     client.close();
+  }
+});
+
+test("health checks return 503 if the asynchronous database probe rejects", async () => {
+  const client = new DatabaseSync(":memory:");
+  const db = drizzleNode(client);
+  vi.spyOn(db, "run").mockRejectedValue(new Error("Database unavailable"));
+  const registry = createRegistryHandler({
+    database: { db, close: () => client.close() },
+    auth: { mode: "none" },
+    storage: { type: "fs", rootDir: "." },
+  });
+  try {
+    const response = await registry.fetch(new Request("http://localhost/healthz"));
+    expect(response.status).toBe(503);
+  } finally {
+    await registry.close();
   }
 });
 

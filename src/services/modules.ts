@@ -65,7 +65,9 @@ export function createModules(
   }
   return {
     async getModules(moduleRefs: (ModuleRef | undefined)[], actor: Actor | undefined) {
-      return moduleRefs.map((ref) => access(actor, refs.module(ref)));
+      const result = [];
+      for (const ref of moduleRefs) result.push(access(actor, await refs.module(ref)));
+      return result;
     },
     async listModules(
       req: PageOptions & { ownerRefs: (OwnerRef | undefined)[]; order: TimeOrder },
@@ -73,25 +75,27 @@ export function createModules(
     ) {
       authorize(actor, "read", undefined, allowPublic);
       const owners = new Set((await getOwners(req.ownerRefs, actor)).map((scope) => scope.id));
-      const rows = moduleQuery(db)
-        .orderBy(...timeOrder(req.order, modules))
-        .all()
-        .filter(
-          (mod) =>
-            (!owners.size || owners.has(mod.scope_id)) &&
-            ((allowPublic && mod.visibility === PUBLIC_MODULE_VISIBILITY) ||
-              actor?.scopes.includes("*") ||
-              actor?.scopes.includes(mod.slug)),
-        );
+      const rows = (
+        await moduleQuery(db)
+          .orderBy(...timeOrder(req.order, modules))
+          .all()
+      ).filter(
+        (mod) =>
+          (!owners.size || owners.has(mod.scope_id)) &&
+          ((allowPublic && mod.visibility === PUBLIC_MODULE_VISIBILITY) ||
+            actor?.scopes.includes("*") ||
+            actor?.scopes.includes(mod.slug)),
+      );
       return page(rows, req);
     },
     async createModules(values: CreateModule[], actor: Actor | undefined) {
       authorize(actor, "admin");
       return db.transaction(
-        (tx) => {
+        async (tx) => {
           const refs = createRefs(tx);
-          return values.map((value) => {
-            const scope = refs.owner(value.ownerRef);
+          const created = [];
+          for (const value of values) {
+            const scope = await refs.owner(value.ownerRef);
             const slug = required(
               scope?.slug ?? (value.ownerRef?.case === "name" ? value.ownerRef.value : undefined),
               "Owner not found",
@@ -108,7 +112,8 @@ export function createModules(
             const now = Date.now();
             const scopeId = scope?.id ?? newId();
             if (!scope)
-              tx.insert(scopes)
+              await tx
+                .insert(scopes)
                 .values({
                   id: scopeId,
                   name: slug,
@@ -118,7 +123,7 @@ export function createModules(
                 })
                 .run();
             if (
-              tx
+              await tx
                 .select({ id: modules.id })
                 .from(modules)
                 .where(and(eq(modules.scope_id, scopeId), eq(modules.name, value.name)))
@@ -126,7 +131,7 @@ export function createModules(
             ) {
               throw new AlreadyExistsError("Module already exists");
             }
-            const saved = tx
+            const saved = (await tx
               .insert(modules)
               .values({
                 id: newId(),
@@ -140,9 +145,10 @@ export function createModules(
                 update_time: now,
               })
               .returning()
-              .get()!;
-            return { ...saved, slug };
-          });
+              .get())!;
+            created.push({ ...saved, slug });
+          }
+          return created;
         },
         { behavior: "immediate" },
       );
@@ -150,15 +156,16 @@ export function createModules(
     async updateModules(values: UpdateModule[], actor: Actor | undefined) {
       authorize(actor, "admin");
       return db.transaction(
-        (tx) => {
+        async (tx) => {
           const refs = createRefs(tx);
-          return values.map((value) => {
-            const mod = access(actor, refs.module(value.moduleRef), "admin");
+          const updated = [];
+          for (const value of values) {
+            const mod = access(actor, await refs.module(value.moduleRef), "admin");
             if (value.defaultLabelName !== undefined) {
               if (value.defaultLabelName === "") {
                 throw new InvalidArgumentError("Default label name must not be empty");
               }
-              const label = tx
+              const label = await tx
                 .select({ archive_time: labels.archive_time })
                 .from(labels)
                 .where(and(eq(labels.module_id, mod.id), eq(labels.name, value.defaultLabelName)))
@@ -169,7 +176,7 @@ export function createModules(
                 );
               }
             }
-            const saved = tx
+            const saved = (await tx
               .update(modules)
               .set({
                 visibility:
@@ -183,24 +190,27 @@ export function createModules(
               })
               .where(eq(modules.id, mod.id))
               .returning()
-              .get()!;
-            return { ...saved, slug: mod.slug };
-          });
+              .get())!;
+            updated.push({ ...saved, slug: mod.slug });
+          }
+          return updated;
         },
         { behavior: "immediate" },
       );
     },
     async deleteModules(moduleRefs: (ModuleRef | undefined)[], actor: Actor | undefined) {
       authorize(actor, "admin");
-      const prefixes = db.transaction(
-        (tx) => {
+      const prefixes = await db.transaction(
+        async (tx) => {
           const refs = createRefs(tx);
-          const targets = moduleRefs.map((ref) => access(actor, refs.module(ref), "admin"));
+          const targets = [];
+          for (const ref of moduleRefs)
+            targets.push(access(actor, await refs.module(ref), "admin"));
           const deletion = new Set(targets.map((mod) => mod.id));
           const prefixes: string[] = [];
           const source = alias(commits, "source");
           for (const mod of targets) {
-            const dependents = tx
+            const dependents = await tx
               .selectDistinct({ module_id: source.module_id })
               .from(commitDependencies)
               .innerJoin(source, eq(source.id, commitDependencies.commit_id))
@@ -212,14 +222,14 @@ export function createModules(
             }
           }
           for (const mod of targets) {
-            for (const { id } of tx
+            for (const { id } of await tx
               .select({ id: commits.id })
               .from(commits)
               .where(eq(commits.module_id, mod.id))
               .all()) {
               prefixes.push(commitPrefix(mod, id));
             }
-            tx.delete(modules).where(eq(modules.id, mod.id)).run();
+            await tx.delete(modules).where(eq(modules.id, mod.id)).run();
           }
           return prefixes;
         },
