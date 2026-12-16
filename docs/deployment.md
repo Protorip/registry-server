@@ -143,4 +143,4 @@ buf registry whoami "$REGISTRY_HOST"
 buf registry module create "$REGISTRY_HOST/team/widgets"
 ```
 
-Use the same hostname in your `buf.yaml` module names before running `buf push`. Push dependencies to the same registry before uploading modules that import them.
+Use the same hostname in your `buf.yaml` module names before running `buf push`. Push or [mirror](./mirroring.md) dependencies to the same registry before uploading modules that import them, or enable [cached upstream proxying](./upstream-proxying.md) to resolve allowlisted public dependencies on demand.

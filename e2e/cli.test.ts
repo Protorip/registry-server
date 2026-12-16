@@ -26,11 +26,11 @@ test("the migration tool shows help and applies migrations once", async (t) => {
     const journal = JSON.parse(
       await readFile(new URL("../drizzle/meta/_journal.json", import.meta.url), "utf8"),
     );
-    const [initial] = journal.entries;
-    const sql = await readFile(new URL(`../drizzle/${initial.tag}.sql`, import.meta.url));
-    expect(applied.map(({ hash, created_at }) => ({ hash, created_at }))).toStrictEqual([
-      { hash: createHash("sha256").update(sql).digest("hex"), created_at: initial.when },
-    ]);
+    const expected = await Promise.all(journal.entries.map(async (entry: { tag: string; when: number }) => {
+      const sql = await readFile(new URL(`../drizzle/${entry.tag}.sql`, import.meta.url));
+      return { hash: createHash("sha256").update(sql).digest("hex"), created_at: entry.when };
+    }));
+    expect(applied.map(({ hash, created_at }) => ({ hash, created_at }))).toStrictEqual(expected);
 
     run("--db", path);
     expect(history.all()).toStrictEqual(applied);

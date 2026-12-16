@@ -2,6 +2,19 @@
   "version": "7",
   "dialect": "sqlite",
   "entries": [
-    { "idx": 0, "version": "6", "when": 1763856000000, "tag": "0000_initial", "breakpoints": true }
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1763856000000,
+      "tag": "0000_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797033600000,
+      "tag": "0001_upstream_read_through",
+      "breakpoints": true
+    }
   ]
 }

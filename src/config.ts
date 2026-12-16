@@ -39,12 +39,24 @@ export interface RegistryDatabase {
   close(): void | Promise<void>;
 }
 
+export interface UpstreamConfig {
+  allow: string[];
+  url?: string;
+  token?: string;
+  fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  labelTtlMs?: number;
+  timeoutMs?: number;
+  maxGraphCommits?: number;
+  maxGraphDepth?: number;
+}
+
 export interface RegistryConfig<TContext = Context> {
   database: RegistryDatabase;
   storage: StorageConfig;
   authorize: AuthorizerFn<TContext> | Authorizer<TContext>;
   allowPublicModules?: boolean;
   allowedScopes?: string[];
+  upstream?: UpstreamConfig;
   limits?: { maxFileBytes?: number; maxCommitBytes?: number; maxFilesPerCommit?: number };
   logger?: RegistryLogger;
 }

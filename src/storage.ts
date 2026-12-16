@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ConfigurationError } from "./config.js";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
@@ -124,5 +125,9 @@ export function createBlobStore(config: StorageConfig): BlobStore {
 
 export const commitPrefix = (mod: { slug: string; name: string }, commit: string) =>
   `${mod.slug}/${mod.name}/${commit}/`;
-export const filePrefix = (mod: { slug: string; name: string }, commit: string) =>
-  `${commitPrefix(mod, commit)}files/`;
+export function filePrefix(mod: { slug: string; name: string; upstream_origin?: string | null }, commit: string) {
+  const prefix = mod.upstream_origin
+    ? "_upstream/" + createHash("sha256").update(mod.upstream_origin).digest("hex") + "/"
+    : "";
+  return prefix + commitPrefix(mod, commit) + "files/";
+}

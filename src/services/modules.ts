@@ -75,10 +75,12 @@ export function createModules(
     async listModules(
       req: PageOptions & { ownerRefs: (OwnerRef | undefined)[]; order: TimeOrder },
       authorize: Authorize,
+      assertOwnerAllowed?: (ref: OwnerRef | undefined, authorize: Authorize) => Promise<void>,
     ) {
       await authorize({ action: "module.list" });
       const owners = new Set<string>();
       for (const ref of req.ownerRefs) {
+        await assertOwnerAllowed?.(ref, authorize);
         owners.add(required(await refs.owner(ref), "Owner not found").id);
       }
       const candidates = await moduleQuery(db).orderBy(...timeOrder(req.order, modules)).all();
@@ -96,7 +98,11 @@ export function createModules(
       }
       return page(rows, req);
     },
-    async createModules(values: CreateModule[], authorize: Authorize) {
+    async createModules(
+      values: CreateModule[],
+      authorize: Authorize,
+      assertWritable?: (scope: string, module: string) => Promise<void>,
+    ) {
       const targets: { value: CreateModule; slug: string; visibilityValue: number }[] = [];
       for (const value of values) {
         const scope = await refs.owner(value.ownerRef);
@@ -114,6 +120,7 @@ export function createModules(
           visibility: moduleVisibility(requestedVisibility),
           defaultLabelName: value.defaultLabelName || "main",
         });
+        await assertWritable?.(slug, value.name);
         if (allowedScopes && !allowedScopes.includes(slug)) {
           throw new PermissionDeniedError("Scope is not allowed");
         }

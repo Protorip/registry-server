@@ -7,6 +7,7 @@ import { commitMessage, labelMessage } from "./wire.js";
 
 const mod: ModuleRow = {
   id: "a".repeat(32),
+  upstream_origin: null,
   scope_id: "b".repeat(32),
   slug: "example",
   name: "widgets",
@@ -49,6 +50,7 @@ test("label responses omit the token name stored for audit", () => {
         name: "main",
         module_id: mod.id,
         commit_id: commitId,
+        upstream_checked_at: null,
         archive_time: null,
         updated_by_user_id: "operator",
         create_time: now,

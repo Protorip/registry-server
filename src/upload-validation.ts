@@ -255,7 +255,7 @@ function validateMetadataContent(
  * Enforces the count and byte caps on a single commit's file set. Runs before
  * any blob write so oversized input never touches storage.
  */
-function validateSizes(
+export function validateSizes(
   files: ReadonlyArray<{ path: string; content: Uint8Array }>,
   limits: RegistryConfig["limits"],
 ): void {
@@ -286,6 +286,14 @@ export function validateFiles(
   limits: RegistryConfig["limits"],
 ) {
   validateSizes(files, limits);
+  validateFilePaths(files);
+  if (!files.some(({ path }) => path.endsWith(".proto")))
+    throw invalid("Upload requires a .proto file");
+  validateProtoContent(files);
+  validateMetadataContent(files);
+}
+
+export function validateFilePaths(files: ReadonlyArray<{ path: string }>) {
   const paths = new Set<string>();
   for (const { path } of files) {
     if (
@@ -299,8 +307,4 @@ export function validateFiles(
     paths.add(path);
     validateFilename(path);
   }
-  if (!files.some(({ path }) => path.endsWith(".proto")))
-    throw invalid("Upload requires a .proto file");
-  validateProtoContent(files);
-  validateMetadataContent(files);
 }
