@@ -49,6 +49,7 @@ export type {
   StaticTokenEntry,
   StorageConfig,
   TokenRole,
+  UpstreamConfig,
 } from "./config.js";
 
 const authorizeKey = createContextKey<Authorize | undefined>(undefined);

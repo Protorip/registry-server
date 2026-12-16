@@ -20,6 +20,9 @@ function configFromEnv(env: NodeJS.ProcessEnv) {
   const scopes = env.ALLOWED_SCOPES?.split(",")
     .map((scope) => scope.trim())
     .filter(Boolean);
+  const upstreamAllow = env.UPSTREAM_ALLOW?.split(",")
+    .map((rule) => rule.trim())
+    .filter(Boolean);
   const allowPublicModules = mode === "none" || flag(env.ALLOW_PUBLIC_MODULES);
   const tokens = mode === "static" ? parseTokens(env.TOKENS ?? "") : undefined;
   return {
@@ -27,6 +30,16 @@ function configFromEnv(env: NodeJS.ProcessEnv) {
     allowedScopes: scopes?.length ? scopes : undefined,
     allowPublicModules,
     storage: storageConfigFromEnv(env),
+    upstream: upstreamAllow?.length
+      ? {
+          allow: upstreamAllow,
+          url: env.UPSTREAM_URL?.trim() || undefined,
+          token: env.UPSTREAM_TOKEN || undefined,
+          labelTtlMs: env.UPSTREAM_LABEL_TTL_MS?.trim()
+            ? Number(env.UPSTREAM_LABEL_TTL_MS)
+            : undefined,
+        }
+      : undefined,
     createAuthorizer: (logger: RegistryLogger): RegistryConfig["authorize"] =>
       mode === "none"
         ? allowAll()
@@ -110,6 +123,7 @@ async function main() {
   const registry = createRegistryApp({
     database,
     storage: config.storage,
+    upstream: config.upstream,
     allowedScopes: config.allowedScopes,
     allowPublicModules: config.allowPublicModules,
     authorize,

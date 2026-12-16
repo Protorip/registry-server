@@ -1,6 +1,6 @@
-# Configuration and development
+# Configuration
 
-Reference for standalone server environment variables, token formats, building from source, schema migrations, and tests.
+Reference for standalone server environment variables and token formats.
 
 ## Server environment variables
 
@@ -24,10 +24,13 @@ When `STORAGE_BACKEND` is omitted, the server infers `s3` if `S3_BUCKET` is set,
 | `AUTH_MODE`                                                            | `static` (requires at least one valid token) or `none` (use only on a trusted network or behind authenticating middleware).                                             |
 | `TOKENS`, `TOKENS_FILE`                                                | A JSON array or entries of the form `name:sha256:<hex>[:role]`. Separate inline entries with commas and file entries with newlines. Files reload on change or `SIGHUP`. |
 | `ALLOW_PUBLIC_MODULES`                                                 | `false` in `static` auth mode. Set to `true` to allow public module visibility and anonymous pulls of public modules.                                                   |
-| `ALLOWED_SCOPES`                                                       | Optional comma-separated list of owner names permitted when creating modules.                                                                                           |
+| `ALLOWED_SCOPES`                                                       | Optional comma-separated list of owner names permitted when creating modules. Cannot overlap scopes listed in `UPSTREAM_ALLOW`.                                          |
+| `UPSTREAM_ALLOW`                                                       | Optional comma-separated scope names, exact `scope/module` names, or `*`. Setting this enables [cached upstream proxying](./upstream-proxying.md). Cannot overlap `ALLOWED_SCOPES`. |
+| `UPSTREAM_URL`, `UPSTREAM_TOKEN`                                       | `https://protos.rip` and unset. Upstream BSR-compatible registry origin (`http://` or `https://`) and optional Bearer token.                                            |
+| `UPSTREAM_LABEL_TTL_MS`                                                | `300000` (5 minutes). Nonnegative integer in milliseconds before mutable upstream labels revalidate.                                                                    |
 | `LOG_LEVEL`                                                            | `info`. Set to `debug`, `info`, `warn`, or `error`.                                                                                                                     |
 
-For advanced Puddle tuning (such as `maxStalenessMs`, `readMode`, `disk`, `verifyConditionalWrites`, `maxDatabaseBytes`, `writeRetry`, `readRetry`, or `onEvent`), use the [embedded Node.js or Bun API](./embedding.md).
+For advanced Puddle tuning (such as staleness limits, read modes, or retry policies), use the [embedded Node.js or Bun API](./embedding.md).
 
 ## Token configuration format
 
@@ -61,43 +64,4 @@ JSON array format with owner scopes:
 ]
 ```
 
-## Building from source
-
-Install dependencies and generate protocol bindings with `buf` on `PATH`:
-
-```sh
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm codegen
-pnpm build
-```
-
-### Adding Drizzle migrations
-
-Update `src/schema.ts`, then run Drizzle Kit 0.31 from the package directory:
-
-```sh
-drizzle-kit generate --dialect sqlite --schema ./src/schema.ts --out ./drizzle --name describe_change
-```
-
-Commit the new numbered SQL file, the updated `drizzle/meta/_journal.json`, and the new snapshot in `drizzle/meta/`. Keep applied migration SQL intact. The initial migration is `drizzle/0000_initial.sql`.
-
-Review generated SQL for SQLite constraints that require manual edits, including `STRICT` and `DEFERRABLE INITIALLY DEFERRED`. Separate multiple statements with `--> statement-breakpoint`.
-
-## Tests
-
-Generate bindings with `pnpm codegen`. Run `pnpm test` for unit, service, and handler tests beside the source (requires Node.js and uses local fixtures).
-
-With `buf`, `bun`, and `openssl` on `PATH`, run `pnpm test-e2e` for the CLI and runtime conformance matrix:
-
-```sh
-pnpm codegen
-pnpm test
-pnpm test-e2e
-
-# Optional on Linux: include the Docker image in the same conformance suite.
-docker build -t registry-server-conformance .
-REGISTRY_TEST_IMAGE=registry-server-conformance pnpm test-e2e
-```
-
-- `e2e/cli.test.ts` verifies Buf Schema Registry protocol compatibility through real `buf` CLI workflows.
-- `e2e/runtime-matrix.test.ts` runs registry workflows against embedded Node.js and Bun handlers and the standalone Bun server across auth modes and storage backends.
+For building from source, Drizzle migrations, and running tests, see [CONTRIBUTING.md](../CONTRIBUTING.md).

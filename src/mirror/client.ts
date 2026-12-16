@@ -9,6 +9,8 @@ import { createConnectTransport } from "@connectrpc/connect-web";
 import { CommitService } from "../gen/buf/registry/module/v1/commit_service_pb.js";
 import { DownloadService } from "../gen/buf/registry/module/v1/download_service_pb.js";
 import { GraphService } from "../gen/buf/registry/module/v1/graph_service_pb.js";
+import { LabelService } from "../gen/buf/registry/module/v1/label_service_pb.js";
+import { ResourceService } from "../gen/buf/registry/module/v1/resource_service_pb.js";
 import { ModuleService } from "../gen/buf/registry/module/v1/module_service_pb.js";
 import { UploadService } from "../gen/buf/registry/module/v1/upload_service_pb.js";
 import { OwnerService } from "../gen/buf/registry/owner/v1/owner_service_pb.js";
@@ -25,6 +27,8 @@ export interface RetryOptions {
 }
 
 export interface RegistryClients {
+  labels: Client<typeof LabelService>;
+  resources: Client<typeof ResourceService>;
   modules: Client<typeof ModuleService>;
   owners: Client<typeof OwnerService>;
   commits: Client<typeof CommitService>;
@@ -180,6 +184,8 @@ export function createRegistryClients(
     interceptors: [createAuthInterceptor(options.token), createRetryInterceptor(options.retry)],
   });
   return {
+    labels: createClient(LabelService, transport),
+    resources: createClient(ResourceService, transport),
     modules: createClient(ModuleService, transport),
     owners: createClient(OwnerService, transport),
     commits: createClient(CommitService, transport),

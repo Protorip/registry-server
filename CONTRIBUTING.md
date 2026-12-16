@@ -1,12 +1,19 @@
 # Contributing to Protorip Registry Server
 
-`Protorip/registry-server` (`@protorip/registry-server` and `ghcr.io/protorip/registry-server`) is a self-hosted Protobuf module registry compatible with the `buf` CLI.
+`Protorip/registry-server` is a self-hosted Protobuf module registry compatible with the `buf` CLI.
 
 ## Project scope
 
-Before writing code for a new feature, open an issue to check fit. This repository focuses on module hosting (`buf.registry.module.v1`, `buf.registry.owner.v1`, and `buf.alpha.registry.v1alpha1.AuthnService`), local SQLite metadata, local disk or S3-compatible blobs, and declarative static-token authentication.
+Before writing code for a new feature, open an issue to check fit. This repository covers:
 
-Hosted workflows such as web schema docs, remote plugins, generated SDKs, `buf.build` dependency proxying, OAuth/SSO, and multi-team RBAC live in [protos.rip](https://protos.rip) and are outside the scope of this repository.
+- **Module hosting:** `buf.registry.module.v1`, `buf.registry.owner.v1`, and `buf.alpha.registry.v1alpha1.AuthnService`.
+- **SQLite metadata:** Puddle on object storage or local SQLite.
+- **Blob storage:** S3, R2, GCS, or local disk.
+- **Authentication:** Declarative static-token authentication.
+- **Upstream proxying:** Cached proxying to upstream registries.
+- **Mirroring:** Mirroring from upstream registries.
+
+Hosted workflows such as web schema docs, remote code-generation plugins, hosted SDK feeds, OAuth/SSO, and multi-team RBAC live in [protos.rip](https://protos.rip) and are outside the scope of this repository.
 
 ## Development setup
 
@@ -35,6 +42,18 @@ To also run the container tests against a local image build:
 docker build -t registry-server-conformance .
 REGISTRY_TEST_IMAGE=registry-server-conformance pnpm test-e2e
 ```
+
+### Adding Drizzle migrations
+
+Update `src/schema.ts`, then run Drizzle Kit 0.31 from the package directory:
+
+```sh
+drizzle-kit generate --dialect sqlite --schema ./src/schema.ts --out ./drizzle --name describe_change
+```
+
+Commit the new numbered SQL file, the updated `drizzle/meta/_journal.json`, and the new snapshot in `drizzle/meta/`. Keep applied migration SQL intact. The initial migration is `drizzle/0000_initial.sql`.
+
+Review generated SQL for SQLite constraints that require manual edits, including `STRICT` and `DEFERRABLE INITIALLY DEFERRED`. Separate multiple statements with `--> statement-breakpoint`.
 
 ## Pull request checklist
 

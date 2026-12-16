@@ -1,9 +1,11 @@
+import type { createUpstream } from "../upstream.js";
 import type { ConnectRouter } from "@connectrpc/connect";
 import {
   LabelService,
   ListLabelHistoryRequest_Order,
   ListLabelsRequest_ArchiveFilter,
 } from "../gen/buf/registry/module/v1/label_service_pb.js";
+import type { moduleTarget } from "../services/refs.js";
 import type { createLabels } from "../services/labels.js";
 import { commitMessage, labelMessage } from "../wire.js";
 import { mapOrder, parseRef, parseResourceRef, type GetAuthorize } from "./inputs.js";
@@ -23,13 +25,24 @@ export function registerLabels(
   router: ConnectRouter,
   labels: ReturnType<typeof createLabels>,
   getAuthorize: GetAuthorize,
+  upstream: ReturnType<typeof createUpstream>,
 ) {
   router.service(LabelService, {
     async getLabels(req, ctx) {
-      const rows = await labels.getLabels(req.labelRefs.map(parseRef), getAuthorize(ctx));
+      const refs = req.labelRefs.map(parseRef);
+      const authorize = getAuthorize(ctx);
+      for (const ref of refs) {
+        if (ref?.case !== "name") continue;
+        const { owner, module, label } = ref.value;
+        await upstream.resource({
+          case: "name", value: { owner, module, child: { case: "labelName", value: label } },
+        }, authorize, "resource");
+      }
+      const rows = await labels.getLabels(refs, authorize);
       return { labels: rows.map(({ label, mod }) => labelMessage(label, mod)) };
     },
     async listLabels(req, ctx) {
+      await upstream.assertNamedModuleAllowed(parseResourceRef(req.resourceRef), getAuthorize(ctx));
       const result = await labels.listLabels(
         {
           resourceRef: parseResourceRef(req.resourceRef),
@@ -48,6 +61,7 @@ export function registerLabels(
       };
     },
     async listLabelHistory(req, ctx) {
+      await upstream.assertNamedModuleAllowed(parseRef(req.labelRef), getAuthorize(ctx));
       const result = await labels.listLabelHistory(
         {
           labelRef: parseRef(req.labelRef),
@@ -65,6 +79,19 @@ export function registerLabels(
       };
     },
     async createOrUpdateLabels(req, ctx) {
+      for (const { labelRef, commitId } of req.values) {
+        const ref = parseRef(labelRef);
+        const authorize = getAuthorize(ctx);
+        const authorizeUpdate = (
+          target: ReturnType<typeof moduleTarget>,
+          label?: string,
+        ) => authorize({
+          action: "label.update", ...target, commitId,
+          label: ref?.case === "name" ? ref.value.label : label ?? "",
+        });
+        await upstream.assertWritable(ref, authorizeUpdate, "label");
+        await upstream.assertCommitWritable(commitId, authorizeUpdate);
+      }
       const rows = await labels.createOrUpdateLabels(
         req.values.map(({ commitId, labelRef }) => ({ commitId, labelRef: parseRef(labelRef) })),
         getAuthorize(ctx),
@@ -72,11 +99,21 @@ export function registerLabels(
       return { labels: rows.map(({ label, mod }) => labelMessage(label, mod)) };
     },
     async archiveLabels(req, ctx) {
-      await labels.archiveLabels(req.labelRefs.map(parseRef), getAuthorize(ctx));
+      const refs = req.labelRefs.map(parseRef);
+      const authorize = getAuthorize(ctx);
+      for (const ref of refs) await upstream.assertWritable(ref, (target, label) => authorize({
+        action: "label.archive", ...target, label: ref?.case === "name" ? ref.value.label : label ?? "",
+      }), "label");
+      await labels.archiveLabels(refs, authorize);
       return {};
     },
     async unarchiveLabels(req, ctx) {
-      await labels.unarchiveLabels(req.labelRefs.map(parseRef), getAuthorize(ctx));
+      const refs = req.labelRefs.map(parseRef);
+      const authorize = getAuthorize(ctx);
+      for (const ref of refs) await upstream.assertWritable(ref, (target, label) => authorize({
+        action: "label.unarchive", ...target, label: ref?.case === "name" ? ref.value.label : label ?? "",
+      }), "label");
+      await labels.unarchiveLabels(refs, authorize);
       return {};
     },
   });

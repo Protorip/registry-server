@@ -15,9 +15,9 @@ import {
 } from "@puddledb/puddle";
 import { drizzle as drizzlePuddle } from "@puddledb/puddle/drizzle";
 import { createBucket } from "@puddledb/puddle/node";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { allowAll, createRegistryApp, fromPuddleClient, migrate } from "./index.js";
-import { puddle } from "./node.js";
+import { puddle, sqlite } from "./node.js";
 import { mapError } from "./rpc/errors.js";
 
 function createMemoryStore(options: { enforceCas?: boolean } = {}) {
@@ -325,4 +325,54 @@ test("wraps an existing lazy bucket client and applies registry migrations", asy
   expect(puts).toEqual(["custom.db"]);
   expect(await database.db.all("SELECT * FROM __protorip_registry_migrations")).not.toHaveLength(0);
   await database.close();
+});
+
+test("upstream hits and unchanged label refreshes perform no Puddle snapshot PUTs", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "registry-puddle-cache-"));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const source = createRegistryApp({
+    database: sqlite(":memory:"),
+    storage: { type: "fs", rootDir: join(root, "source") },
+    authorize: allowAll(),
+  });
+  t.onTestFinished(() => source.close());
+  const name = { owner: "acme", module: "widgets" };
+  expect((await rpc(source, "buf.registry.module.v1.ModuleService/CreateModules", {
+    values: [{ ownerRef: { name: "acme" }, name: "widgets" }],
+  })).status).toBe(200);
+  expect((await rpc(source, "buf.registry.module.v1.UploadService/Upload", {
+    contents: [{
+      moduleRef: { name },
+      files: [{
+        path: "widget.proto",
+        content: Buffer.from('syntax = "proto3"; message Widget {}').toString("base64"),
+      }],
+    }],
+  })).status).toBe(200);
+  const { store, puts } = createMemoryStore();
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    source.app.fetch(new Request(input, init)),
+  );
+  const destination = createRegistryApp({
+    database: await puddle({ store, disk: false }),
+    storage: { type: "fs", rootDir: join(root, "destination") },
+    authorize: allowAll(),
+    upstream: { allow: ["acme"], fetch, labelTtlMs: 60_000 },
+  });
+  t.onTestFinished(() => destination.close());
+  const path = "buf.registry.module.v1.CommitService/GetCommits";
+  const request = { resourceRefs: [{ name }] };
+  const initial = await rpc(destination, path, request);
+  expect(initial.status).toBe(200);
+  const first = puts.length;
+  const calls = fetch.mock.calls.length;
+  expect(await rpc(destination, path, request)).toEqual(initial);
+  expect(fetch).toHaveBeenCalledTimes(calls);
+  expect(puts).toHaveLength(first);
+
+  const timer = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+  t.onTestFinished(() => timer.mockRestore());
+  expect(await rpc(destination, path, request)).toEqual(initial);
+  expect(fetch.mock.calls.length).toBeGreaterThan(calls);
+  expect(puts).toHaveLength(first);
 });

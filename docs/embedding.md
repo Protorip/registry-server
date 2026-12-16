@@ -174,6 +174,23 @@ Every `AuthRequest` variant includes `rpc: { service: string; method: string }` 
 
 Calling `registry.close()` drains in-flight registry RPCs, calls `authorize.close()` when present (stopping `tokensFile` watchers), closes the blob store, and closes `database`. If `createRegistryMiddleware()` or `createRegistryApp()` throws during initialization, those resources are closed automatically.
 
+## Cached upstream proxying
+
+Pass `upstream` on `RegistryConfig` to resolve allowlisted dependencies from an upstream BSR-compatible registry on demand and cache verified commits locally. Omit `upstream` to keep proxying disabled.
+
+```ts
+const registry = createRegistryApp({
+  database,
+  storage: { type: "s3", bucket: "my-registry", region: "us-east-1" },
+  authorize: staticTokens({ tokensFile: "./registry-tokens.txt" }),
+  upstream: {
+    allow: ["googleapis", "bufbuild/protovalidate"],
+  },
+});
+```
+
+`UpstreamConfig` accepts the same `allow`, `url`, `token`, and `labelTtlMs` options as the standalone `UPSTREAM_*` [environment variables](./configuration.md#server-environment-variables), plus embedded-only `fetch`, `timeoutMs` (default `10_000`), `maxGraphCommits` (default `256`), and `maxGraphDepth` (default `64`). When `allowPublicModules` is `true`, cold misses inspect upstream module metadata so `authorize(c, req)` runs with the module's actual `visibility` before downloading or caching commits; when `allowPublicModules` is `false`, `authorize(c, req)` runs with `visibility: "private"` before contacting upstream. See [Cached upstream proxying](./upstream-proxying.md) for allowlist rules, read-only boundaries, and caching behavior.
+
 ## Storage and database backends
 
 ### Puddle on S3, R2, or GCS
@@ -252,7 +269,7 @@ const database = { db, close() {} };
 
 ## Running the server directly from source
 
-After [building the package](./configuration.md#building-from-source), you can run the server and tools directly with Node.js or Bun:
+After [building the package](../CONTRIBUTING.md#development-setup), you can run the server and tools directly with Node.js or Bun:
 
 ```sh
 # Optional before startup. Uses S3_BUCKET / GCS_BUCKET, --db, or DB_PATH.

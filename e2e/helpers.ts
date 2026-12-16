@@ -13,6 +13,7 @@ import {
   createRegistryApp,
   staticTokens,
   type StaticTokenEntry,
+  type UpstreamConfig,
   type StorageConfig,
 } from "@protorip/registry-server";
 import { sqlite } from "@protorip/registry-server/node";
@@ -32,6 +33,7 @@ type StorageBackend = StorageConfig["type"];
 export interface RegistryOptions {
   allowPublicModules?: boolean;
   plainHttp?: boolean;
+  upstream?: UpstreamConfig;
 }
 
 interface BufOptions {
@@ -46,7 +48,7 @@ export async function startRegistry(
   entry: Runtime,
   mode: AuthMode,
   backend: StorageBackend,
-  { allowPublicModules = true, plainHttp = false }: RegistryOptions = {},
+  { allowPublicModules = true, plainHttp = false, upstream }: RegistryOptions = {},
 ) {
   const dbPath = join(root, "registry.db");
   const rootDir = join(root, "blobs");
@@ -114,6 +116,7 @@ export async function startRegistry(
     const registry = createRegistryApp({
       database: sqlite(dbPath),
       storage,
+      upstream,
       allowPublicModules: mode === "none" || allowPublicModules,
       authorize:
         mode === "none" ? allowAll() : staticTokens({ tokens, allowPublicReads: allowPublicModules }),
@@ -140,6 +143,12 @@ export async function startRegistry(
       TOKENS_FILE: "",
       ALLOW_PUBLIC_MODULES: String(allowPublicModules),
       LOG_LEVEL: "info",
+      ...(upstream ? {
+        UPSTREAM_ALLOW: upstream.allow.join(","),
+        UPSTREAM_URL: upstream.url,
+        UPSTREAM_TOKEN: upstream.token,
+        ...(upstream.labelTtlMs === undefined ? {} : { UPSTREAM_LABEL_TTL_MS: String(upstream.labelTtlMs) }),
+      } : {}),
     };
     if (entry === "embedded Bun") {
       env.REGISTRY_TEST_CONFIG = JSON.stringify({

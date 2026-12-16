@@ -2,7 +2,7 @@
 
 Use the mirror tool (`dist/tools/mirror.mjs` or `protorip-registry-mirror`) to copy modules, entire scopes, or `buf.yaml` dependencies (including transitive dependencies on the same source registry) from any BSR-compatible registry into another registry.
 
-Before downloading files, the tool compares each source commit's B5 digest against the target label's current commit and skips unchanged modules.
+Before downloading files, the tool compares each source commit's digest against the target label's current commit and skips unchanged modules. To resolve allowlisted dependencies on demand instead of seeding them with a CLI job, see [Cached upstream proxying](./upstream-proxying.md).
 
 ## Seeding public dependencies
 

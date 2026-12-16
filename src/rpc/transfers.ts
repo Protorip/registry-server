@@ -1,3 +1,4 @@
+import type { createUpstream } from "../upstream.js";
 import type { ConnectRouter } from "@connectrpc/connect";
 import { DownloadService } from "../gen/buf/registry/module/v1/download_service_pb.js";
 import { FileType } from "../gen/buf/registry/module/v1/file_pb.js";
@@ -25,9 +26,14 @@ export function registerTransfers(
   upload: ReturnType<typeof createUpload>,
   downloads: ReturnType<typeof createDownloads>,
   getAuthorize: GetAuthorize,
+  upstream: ReturnType<typeof createUpstream>,
 ) {
   router.service(UploadService, {
     async upload(req, ctx) {
+      const authorize = getAuthorize(ctx);
+      for (const { moduleRef, scopedLabelRefs } of req.contents) {
+        await upstream.assertUploadWritable(parseRef(moduleRef), scopedLabelRefs.map(parseRef), authorize);
+      }
       const commits = await upload(
         {
           depCommitIds: req.depCommitIds,
@@ -38,7 +44,7 @@ export function registerTransfers(
             sourceControlUrl,
           })),
         },
-        getAuthorize(ctx),
+        authorize,
         new URL(ctx.url).host,
       );
       return { commits: commits.map(({ row, mod }) => commitMessage(row, mod)) };
@@ -46,6 +52,9 @@ export function registerTransfers(
   });
   router.service(DownloadService, {
     async download(req, ctx) {
+      const authorize = getAuthorize(ctx);
+      for (const { resourceRef } of req.values)
+        await upstream.resource(parseResourceRef(resourceRef), authorize, "commit");
       const contents = await downloads.download(
         req.values.map(({ resourceRef, fileTypes, paths, pathsAllowNotExist }) => ({
           resourceRef: parseResourceRef(resourceRef),
@@ -53,7 +62,7 @@ export function registerTransfers(
           paths,
           pathsAllowNotExist,
         })),
-        getAuthorize(ctx),
+        authorize,
       );
       return {
         contents: contents.map(({ row, mod, files }) => ({

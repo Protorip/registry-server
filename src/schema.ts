@@ -8,6 +8,7 @@ export const scopes = sqliteTable("scopes", {
   id: id(),
   name: text().notNull(),
   slug: text().unique().notNull(),
+  upstream_origin: text(),
   create_time: created(),
   update_time: updated(),
 });
@@ -22,6 +23,7 @@ export const modules = sqliteTable(
     name: text().notNull(),
     visibility: integer().notNull(),
     deprecated: integer().notNull().default(0),
+    upstream_origin: text(),
     default_label_name: text().notNull().default("main"),
     description: text(),
     url: text(),
@@ -44,7 +46,7 @@ export const commits = sqliteTable(
     created_by_user_id: text(),
     create_time: created(),
   },
-  (table) => [unique().on(table.module_id, table.digest_value)],
+  (table) => [index("commits_module_digest").on(table.module_id, table.digest_value)],
 );
 
 export const labels = sqliteTable(
@@ -59,6 +61,7 @@ export const labels = sqliteTable(
       .notNull()
       .references(() => commits.id),
     archive_time: integer(),
+    upstream_checked_at: integer(),
     updated_by_user_id: text(),
     create_time: created(),
     update_time: updated(),

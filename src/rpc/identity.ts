@@ -1,3 +1,4 @@
+import type { createUpstream } from "../upstream.js";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import type { ConnectRouter, HandlerContext } from "@connectrpc/connect";
 import { UnauthenticatedError } from "../errors.js";
@@ -11,6 +12,7 @@ export function registerIdentity(
   router: ConnectRouter,
   owners: ReturnType<typeof createOwners>,
   getAuthorize: GetAuthorize,
+  upstream: ReturnType<typeof createUpstream>,
 ) {
   async function currentUserName(ctx: HandlerContext) {
     const result = await getAuthorize(ctx)({ action: "identity.read" });
@@ -30,7 +32,10 @@ export function registerIdentity(
 
   router.service(OwnerService, {
     async getOwners(req, ctx) {
-      const rows = await owners.getOwners(req.ownerRefs.map(parseRef), getAuthorize(ctx));
+      const refs = req.ownerRefs.map(parseRef);
+      const authorize = getAuthorize(ctx);
+      for (const ref of refs) await upstream.owner(ref, authorize);
+      const rows = await owners.getOwners(refs, authorize);
       return {
         owners: rows.map((owner) => ({
           value: {
