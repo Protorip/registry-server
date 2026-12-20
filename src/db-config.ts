@@ -1,10 +1,13 @@
 import { existsSync } from "node:fs";
+import { cachedReads, readOnly, singleWriter } from "@puddledb/puddle";
 import { ConfigurationError, type StorageConfig } from "./config.js";
 import { defaultDatabaseKey, defaultDatabasePath, type RegistryPuddleOptions } from "./driver.js";
 
+export type DbConsistency = "cached-reads" | "strong" | "single-writer" | "read-only";
+
 export type DatabaseEnvConfig =
   | { type: "file"; path?: string }
-  | { type: "s3" | "gcs"; options: RegistryPuddleOptions };
+  | { type: "s3" | "gcs"; consistency: DbConsistency; options: RegistryPuddleOptions };
 
 function storageBackend(env: NodeJS.ProcessEnv): StorageConfig["type"] {
   const backend = env.STORAGE_BACKEND?.trim();
@@ -79,6 +82,18 @@ export function databaseConfigFromEnv(env: NodeJS.ProcessEnv): DatabaseEnvConfig
     );
   }
 
+  const rawConsistency = env.DB_CONSISTENCY?.trim() || "cached-reads";
+  if (
+    rawConsistency !== "cached-reads" &&
+    rawConsistency !== "strong" &&
+    rawConsistency !== "single-writer" &&
+    rawConsistency !== "read-only"
+  ) {
+    throw new ConfigurationError(
+      "DB_CONSISTENCY must be cached-reads, strong, single-writer, or read-only",
+    );
+  }
+  const consistency: DbConsistency = rawConsistency;
   const provider = type === "s3" ? "S3" : "GCS";
   const blobBucket = env[`${provider}_BUCKET`]?.trim();
   const bucket = env.DB_BUCKET?.trim() || blobBucket;
@@ -86,15 +101,26 @@ export function databaseConfigFromEnv(env: NodeJS.ProcessEnv): DatabaseEnvConfig
     throw new ConfigurationError(`DB_BUCKET or ${provider}_BUCKET is required when DB_BACKEND=${type}`);
   }
   const prefix = bucket === blobBucket ? env[`${provider}_PREFIX`]?.trim() || undefined : undefined;
-  const options = {
+  const base = {
     key: env.DB_KEY?.trim() || defaultDatabaseKey,
     disk: false,
-    maxStalenessMs: 15_000,
-    readMode: "swr",
-    verifyConditionalWrites: false,
     logSizeWarnings: false,
   } as const;
-  if (type === "gcs") return { type, options: { ...options, gcs: gcsConfig(env, bucket, prefix) } };
+  const preset =
+    consistency === "cached-reads"
+      ? { ...cachedReads({ readMode: "swr" }), verifyConditionalWrites: false }
+      : consistency === "strong"
+        ? { verifyConditionalWrites: false }
+        : consistency === "single-writer"
+          ? singleWriter()
+          : readOnly({ maxStalenessMs: 15_000, readMode: "swr" });
+  if (type === "gcs") {
+    return {
+      type,
+      consistency,
+      options: { ...base, ...preset, gcs: gcsConfig(env, bucket, prefix) },
+    };
+  }
 
   const s3 = s3Config(env, bucket, prefix);
   if (s3.endpoint) {
@@ -107,5 +133,5 @@ export function databaseConfigFromEnv(env: NodeJS.ProcessEnv): DatabaseEnvConfig
       );
     }
   }
-  return { type, options: { ...options, s3 } };
+  return { type, consistency, options: { ...base, ...preset, s3 } };
 }

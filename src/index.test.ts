@@ -180,6 +180,33 @@ test("health checks return 503 if the asynchronous database probe rejects", asyn
   }
 });
 
+test("health checks skip database queries when checkDatabaseHealth is false and report shutdown", async () => {
+  const client = new DatabaseSync(":memory:");
+  const db = drizzleNode(client);
+  const run = vi.spyOn(db, "run");
+  const registry = createRegistryApp({
+    database: { db, close: () => client.close() },
+    authorize: allowAll(),
+    allowPublicModules: true,
+    checkDatabaseHealth: false,
+    storage: { type: "fs", rootDir: "." },
+  });
+  const health = () => registry.app.fetch(new Request("http://localhost/healthz"));
+  try {
+    const ok = await health();
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toStrictEqual({ status: "ok" });
+    expect(run).not.toHaveBeenCalled();
+    const closing = registry.close();
+    expect((await health()).status).toBe(503);
+    expect(run).not.toHaveBeenCalled();
+    await closing;
+    expect((await health()).status).toBe(503);
+  } finally {
+    await registry.close();
+  }
+});
+
 async function s3Registry(t: TestContext) {
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");

@@ -53,7 +53,7 @@ const server = serve({ fetch: app.fetch, port: 8080 });
 process.once("SIGTERM", () => server.close(() => void registry.close()));
 ```
 
-`registry.checkHealth()` returns `false` once `registry.close()` starts or when `SELECT 1` against the database fails.
+`registry.checkHealth()` returns `false` once `registry.close()` starts or when `SELECT 1` against the database fails. Set `checkDatabaseHealth: false` on `RegistryConfig` to skip the `SELECT 1` query while still returning `false` during shutdown (useful when Puddle checks the bucket on every read).
 
 ## Run as a dedicated Hono app
 
@@ -195,7 +195,7 @@ const registry = createRegistryApp({
 
 ### Puddle on S3, R2, or GCS
 
-`puddle()` forwards all runtime options to `@puddledb/puddle`, defaults `key` to `"_meta/registry.db"`, enables `PRAGMA foreign_keys = ON`, and runs pending migrations on open (skipping uploads when already up to date). The returned `PuddleRegistryDatabase` exposes the underlying `database.client`. See the [Puddle documentation](https://puddledb.dev) for available backend, caching, retry, and event options.
+`puddle()` forwards all runtime options to `@puddledb/puddle`, defaults `key` to `"_meta/registry.db"`, enables `PRAGMA foreign_keys = ON`, and runs pending migrations on open (skipping uploads when already up to date). The returned `PuddleRegistryDatabase` exposes the underlying `database.client`. To configure common consistency profiles, pass Puddle's `cachedReads()`, `singleWriter()`, or `readOnly()` preset helpers from `@puddledb/puddle` directly into `puddle()`. See the [Puddle documentation](https://puddledb.dev) for available backend, caching, lease, retry, and event options.
 
 For Google Cloud Storage, pass `gcs` to both `puddle()` and `storage`:
 

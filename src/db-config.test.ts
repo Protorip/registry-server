@@ -21,6 +21,7 @@ test.each([
   expect(storageConfigFromEnv(isolated)).toMatchObject({ type, bucket: "blobs", prefix: "registry" });
   expect(databaseConfigFromEnv(isolated)).toMatchObject({
     type,
+    consistency: "cached-reads",
     options: {
       key: "_meta/registry.db",
       [type]: { bucket: "blobs", prefix: "registry" },
@@ -59,6 +60,81 @@ test("rejects the GCS interoperability endpoint for a Puddle S3 database", () =>
     S3_BUCKET: "blobs",
     S3_ENDPOINT: "https://storage.googleapis.com/",
   })).toThrow(/GCS_BUCKET.*DB_BACKEND=gcs/);
+});
+
+test("configures DB_CONSISTENCY=strong without staleness or readMode overrides", () => {
+  const config = databaseConfigFromEnv({
+    S3_BUCKET: "blobs",
+    DB_PATH: ":memory:",
+    DB_CONSISTENCY: "strong",
+  });
+  expect(config).toMatchObject({
+    type: "s3",
+    consistency: "strong",
+    options: {
+      key: "_meta/registry.db",
+      disk: false,
+      verifyConditionalWrites: false,
+      logSizeWarnings: false,
+    },
+  });
+  if (config.type === "file") throw new Error("expected s3 config");
+  expect(config.options).not.toHaveProperty("maxStalenessMs");
+  expect(config.options).not.toHaveProperty("readMode");
+});
+
+test("configures DB_CONSISTENCY=single-writer with deferred writes and no verifyConditionalWrites", () => {
+  const config = databaseConfigFromEnv({
+    S3_BUCKET: "blobs",
+    DB_PATH: ":memory:",
+    DB_CONSISTENCY: "single-writer",
+  });
+  expect(config).toMatchObject({
+    type: "s3",
+    consistency: "single-writer",
+    options: {
+      key: "_meta/registry.db",
+      disk: false,
+      logSizeWarnings: false,
+      maxStalenessMs: Infinity,
+      deferredWrites: {
+        flushIntervalMs: 1_000,
+        lease: { ttlMs: 30_000, acquireTimeoutMs: 10_000, safetyFactor: 0.8 },
+      },
+    },
+  });
+  if (config.type === "file") throw new Error("expected s3 config");
+  expect(config.options).not.toHaveProperty("verifyConditionalWrites");
+});
+
+test("configures DB_CONSISTENCY=read-only with SWR caching and no verifyConditionalWrites", () => {
+  const config = databaseConfigFromEnv({
+    GCS_BUCKET: "blobs",
+    DB_PATH: ":memory:",
+    DB_CONSISTENCY: "read-only",
+  });
+  expect(config).toMatchObject({
+    type: "gcs",
+    consistency: "read-only",
+    options: {
+      key: "_meta/registry.db",
+      disk: false,
+      logSizeWarnings: false,
+      readOnly: true,
+      maxStalenessMs: 15_000,
+      readMode: "swr",
+    },
+  });
+  if (config.type === "file") throw new Error("expected gcs config");
+  expect(config.options).not.toHaveProperty("verifyConditionalWrites");
+});
+
+test("rejects invalid DB_CONSISTENCY values", () => {
+  expect(() => databaseConfigFromEnv({
+    S3_BUCKET: "blobs",
+    DB_PATH: ":memory:",
+    DB_CONSISTENCY: "eventual",
+  })).toThrow(new ConfigurationError("DB_CONSISTENCY must be cached-reads, strong, single-writer, or read-only"));
 });
 
 test.each([

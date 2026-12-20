@@ -72,13 +72,18 @@ When `DB_BUCKET` differs from the blob bucket, the database does not inherit `S3
 
 ### Consistency, scaling, and container defaults
 
-Multiple stateless containers (such as rolling deploys or Cloud Run autoscaling) can share the same bucket safely. Writes serialize through object-storage conditional `PUT` operations with automatic conflict replay, and the container image applies these Puddle defaults:
+Multiple stateless containers (such as rolling deploys or Cloud Run autoscaling) can share the same bucket safely. Choose a Puddle 0.4.0 preset with `DB_CONSISTENCY` to match your read freshness and write topology:
 
-- **Local reads with background refresh:** `maxStalenessMs: 15_000` with stale-while-revalidate (`readMode: "swr"`), so reads and `/healthz` stay local. Same-instance writes are visible immediately; other instances pick up remote changes within 15 seconds.
-- **Durable commits with automatic retries:** Write RPCs commit atomically with group commit and jittered retries for throttling (`429`) and transient storage errors.
-- **In-memory snapshots:** Working copies stay in memory (`disk: false`) with a 64 MiB default snapshot limit and structured JSON size warnings at 80%.
+| `DB_CONSISTENCY` | Behavior | Tradeoffs |
+| :--- | :--- | :--- |
+| `cached-reads` (default) | `cachedReads({ readMode: "swr" })`: 15-second local cache with background refresh and immediate conditional-`PUT` writes. | Same-instance writes are visible immediately; other instances see remote changes within 15 seconds. `/healthz` stays local. |
+| `strong` | Leaves Puddle's freshness defaults (`maxStalenessMs: 0`, `readMode: "revalidate"`), checking the bucket before each read. | Immediate cross-instance visibility, at the cost of a bucket `HEAD` check on reads and on `/healthz`. Set `HEALTHCHECK_DB=false` to keep `/healthz` from checking the bucket while still returning `503` during shutdown. |
+| `single-writer` | `singleWriter()`: disables automatic freshness checks, buffers writes in memory (1-second flush interval), and holds a 30-second writer lease. | Higher write throughput for a single writer. Unflushed writes in the 1-second buffer can be lost on an abrupt crash; send `SIGTERM` for graceful flush and lease release. A competing writer fails to start with `LeaseHeldError` if the lease stays held past the 10-second acquisition timeout. If a running writer loses its lease, it shuts down with exit code `1`. |
+| `read-only` | `readOnly({ maxStalenessMs: 15_000, readMode: "swr" })`: serves cached reads with background refresh and rejects writes. | Useful for read replicas. Run migrations from a writable instance; `migrate.mjs` refuses to run with `DB_CONSISTENCY=read-only`. |
 
-If you need different tuning (such as strict per-read freshness, ephemeral local-disk snapshots, or custom retry or size limits), use the [embedded Node.js or Bun API](./embedding.md).
+In all modes, working copies stay in memory (`disk: false`) with a 64 MiB default snapshot limit and structured JSON size warnings at 80%. Write modes with immediate commits (`cached-reads` and `strong`) use group commit and jittered retries for throttling (`429`) and transient storage errors.
+
+If you need custom staleness limits, flush intervals, lease settings, ephemeral local-disk snapshots, or custom retry or size limits, use the [embedded Node.js or Bun API](./embedding.md).
 
 ## Persistent volume (single-host or Litestream)
 
