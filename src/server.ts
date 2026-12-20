@@ -1,10 +1,11 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve } from "@hono/node-server";
-import { PuddleError, type PuddleEvent } from "@puddledb/puddle";
+import { PuddleError, type LeaseLostError, type PuddleEvent } from "@puddledb/puddle";
 import { allowAll, parseTokens, staticTokens } from "./auth.js";
 import { ConfigurationError, type LogLevel, type RegistryConfig, type RegistryLogger } from "./config.js";
 import { databaseConfigFromEnv, storageConfigFromEnv } from "./db-config.js";
+import type { RegistryPuddleOptions } from "./driver.js";
 import { createRegistryApp } from "./index.js";
 
 function flag(value: string | undefined) {
@@ -29,6 +30,7 @@ function configFromEnv(env: NodeJS.ProcessEnv) {
     mode,
     allowedScopes: scopes?.length ? scopes : undefined,
     allowPublicModules,
+    checkDatabaseHealth: env.HEALTHCHECK_DB === undefined ? true : flag(env.HEALTHCHECK_DB),
     storage: storageConfigFromEnv(env),
     upstream: upstreamAllow?.length
       ? {
@@ -86,6 +88,18 @@ export function logDbEvent(logger: RegistryLogger, backend: "s3" | "gcs", event:
       changed: event.changed ? 1 : 0,
       durationMs: event.durationMs,
     });
+  } else if (event.type === "leaseWaiting") {
+    logger("info", {
+      event: `db_${backend}_lease_waiting`,
+      holderId: event.holderId,
+      waitMs: event.waitMs,
+    });
+  } else if (event.type === "leaseAcquired") {
+    logger("info", { event: `db_${backend}_lease_acquired` });
+  } else if (event.type === "leaseReleased") {
+    logger("info", { event: `db_${backend}_lease_released` });
+  } else if (event.type === "leaseLost") {
+    logger("error", { event: `db_${backend}_lease_lost`, cause: event.cause });
   }
 }
 
@@ -106,13 +120,53 @@ async function main() {
   };
   const dbConfig = databaseConfigFromEnv(process.env);
   const driver = "Bun" in globalThis ? await import("./bun.js") : await import("./node.js");
-  const database =
-    dbConfig.type === "file"
-      ? driver.sqlite({ path: dbConfig.path })
-      : await driver.puddle({
-          ...dbConfig.options,
-          onEvent: (event) => logDbEvent(logger, dbConfig.type, event),
-        });
+  let server: ReturnType<typeof serve> | undefined;
+  let registry: ReturnType<typeof createRegistryApp> | undefined;
+  let database:
+    | Awaited<ReturnType<typeof driver.puddle>>
+    | ReturnType<typeof driver.sqlite>
+    | undefined;
+  let leaseLost = false;
+  const handleLeaseLost = (error: LeaseLostError) => {
+    if (leaseLost || dbConfig.type === "file") return;
+    leaseLost = true;
+    logger("error", {
+      event: `db_${dbConfig.type}_lease_lost_shutdown`,
+      message: error.message,
+    });
+    process.exitCode = 1;
+    const closeTarget = () => {
+      if (registry) return void registry.close();
+      if (database) return void database.close();
+    };
+    if (server) {
+      server.close(closeTarget);
+    } else {
+      closeTarget();
+    }
+  };
+  if (dbConfig.type === "file") {
+    database = driver.sqlite({ path: dbConfig.path });
+  } else {
+    const baseOptions: RegistryPuddleOptions =
+      dbConfig.consistency === "single-writer" && dbConfig.options.deferredWrites
+        ? {
+            ...dbConfig.options,
+            deferredWrites: {
+              ...dbConfig.options.deferredWrites,
+              onConflict: handleLeaseLost,
+            },
+          }
+        : dbConfig.options;
+    database = await driver.puddle({
+      ...baseOptions,
+      onEvent: (event) => logDbEvent(logger, dbConfig.type, event),
+    });
+  }
+  if (leaseLost) {
+    await database.close();
+    return;
+  }
   let authorize;
   try {
     authorize = config.createAuthorizer(logger);
@@ -120,16 +174,22 @@ async function main() {
     await database.close();
     throw error;
   }
-  const registry = createRegistryApp({
+  registry = createRegistryApp({
     database,
     storage: config.storage,
     upstream: config.upstream,
     allowedScopes: config.allowedScopes,
     allowPublicModules: config.allowPublicModules,
+    checkDatabaseHealth: config.checkDatabaseHealth,
     authorize,
     logger,
   });
-  const server = serve({ fetch: registry.app.fetch, port }, (address) => {
+  if (leaseLost) {
+    await registry.close();
+    return;
+  }
+  const activeRegistry = registry;
+  const activeServer = serve({ fetch: activeRegistry.app.fetch, port }, (address) => {
     logger("info", {
       event: "listening",
       port: address.port,
@@ -138,13 +198,14 @@ async function main() {
       db: dbConfig.type,
     });
   });
-  server.once("error", () => {
+  server = activeServer;
+  activeServer.once("error", () => {
     logger("error", { event: "listen_failed" });
     process.exitCode = 1;
-    void registry.close();
+    void activeRegistry.close();
   });
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.once(signal, () => server.close(() => void registry.close()));
+    process.once(signal, () => activeServer.close(() => void activeRegistry.close()));
   }
 }
 

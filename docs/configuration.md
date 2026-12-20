@@ -20,7 +20,9 @@ When `STORAGE_BACKEND` is omitted, the server infers `s3` if `S3_BUCKET` is set,
 | `DB_BACKEND`                                                           | Follows `STORAGE_BACKEND` (`s3`, `gcs`, or `file` for `fs`). Set `DB_BACKEND=file` to pair S3 or GCS blobs with a local SQLite volume.                                  |
 | `DB_BUCKET`                                                            | Optional separate bucket in the same cloud provider for Puddle SQLite. Defaults to `S3_BUCKET` or `GCS_BUCKET`. Does not inherit `S3_PREFIX` or `GCS_PREFIX`.           |
 | `DB_KEY`                                                               | `_meta/registry.db`. Object key for the Puddle SQLite file in the database bucket.                                                                                      |
+| `DB_CONSISTENCY`                                                       | `cached-reads` (used when `DB_BACKEND` is `s3` or `gcs`). Puddle consistency preset: `cached-reads`, `strong`, `single-writer`, or `read-only`.                        |
 | `DB_PATH`                                                              | `./data/registry.db` locally, or `/data/registry.db` in Docker (used when `DB_BACKEND=file`).                                                                           |
+| `HEALTHCHECK_DB`                                                       | `true`. Set to `false` to skip the `SELECT 1` database check on `/healthz` (for example, to avoid object-storage `HEAD` requests with `DB_CONSISTENCY=strong`). `/healthz` still returns `503` during shutdown. |
 | `AUTH_MODE`                                                            | `static` (requires at least one valid token) or `none` (use only on a trusted network or behind authenticating middleware).                                             |
 | `TOKENS`, `TOKENS_FILE`                                                | A JSON array or entries of the form `name:sha256:<hex>[:role]`. Separate inline entries with commas and file entries with newlines. Files reload on change or `SIGHUP`. |
 | `ALLOW_PUBLIC_MODULES`                                                 | `false` in `static` auth mode. Set to `true` to allow public module visibility and anonymous pulls of public modules.                                                   |
@@ -30,7 +32,14 @@ When `STORAGE_BACKEND` is omitted, the server infers `s3` if `S3_BUCKET` is set,
 | `UPSTREAM_LABEL_TTL_MS`                                                | `300000` (5 minutes). Nonnegative integer in milliseconds before mutable upstream labels revalidate.                                                                    |
 | `LOG_LEVEL`                                                            | `info`. Set to `debug`, `info`, `warn`, or `error`.                                                                                                                     |
 
-For advanced Puddle tuning (such as staleness limits, read modes, or retry policies), use the [embedded Node.js or Bun API](./embedding.md).
+For `DB_CONSISTENCY` values on S3 or GCS:
+
+- `cached-reads` (default) uses `cachedReads({ readMode: "swr" })`: reads serve the local snapshot for up to 15 seconds and revalidate in the background. Writes commit immediately with conditional `PUT`s.
+- `strong` leaves Puddle's freshness defaults unset (`maxStalenessMs: 0`, `readMode: "revalidate"`), checking the bucket before every read.
+- `single-writer` uses `singleWriter()`: disables automatic freshness checks, buffers writes in memory with a 1-second flush interval, and coordinates exclusive access with a 30-second object-storage lease (10-second acquire timeout). If the lease is lost, the server logs the error and shuts down with exit code `1`.
+- `read-only` uses `readOnly({ maxStalenessMs: 15_000, readMode: "swr" })`: serves cached reads with background refresh and rejects writes. `dist/tools/migrate.mjs` refuses to run with `DB_CONSISTENCY=read-only`.
+
+For advanced Puddle tuning (such as custom staleness limits, flush intervals, lease timings, or retry policies), use the [embedded Node.js or Bun API](./embedding.md).
 
 ## Token configuration format
 

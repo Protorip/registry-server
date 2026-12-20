@@ -191,8 +191,8 @@ importers:
         specifier: ^0.1.0
         version: 0.1.0(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.17.0))(hono@4.13.19)
       '@puddledb/puddle':
-        specifier: ^0.3.0
-        version: 0.3.0(drizzle-orm@0.45.4(bun-types@1.4.5))
+        specifier: ^0.4.0
+        version: 0.4.0(drizzle-orm@0.45.4(bun-types@1.4.5))
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(bun-types@1.4.5)
@@ -478,8 +478,8 @@ packages:
       hono:
         optional: true
 
-  '@puddledb/puddle@0.3.0':
-    resolution: {integrity: sha512-OQ845wtuNpB3CmZdqlsjKi+HEHhSxoFnA9pF8W7ULAUZ3M1/Co4HirLhL9DGLiyAb0B273MGvEYLnNFEYIdeTA==}
+  '@puddledb/puddle@0.4.0':
+    resolution: {integrity: sha512-DVvamZzi4CbGDOlF5K5yYw2JMj31tt9r2Gvy1TnDOuNqu1ka6/cUNiMdKrpfmtjMDwRU+tLM/2KHQzg0GyNwxw==}
     engines: {bun: '>=1.4.5', node: '>=20'}
     peerDependencies:
       better-sqlite3: '>=9.0.0'
@@ -2166,7 +2166,7 @@ snapshots:
     optionalDependencies:
       hono: 4.13.19
 
-  '@puddledb/puddle@0.3.0(drizzle-orm@0.45.4(bun-types@1.4.5))':
+  '@puddledb/puddle@0.4.0(drizzle-orm@0.45.4(bun-types@1.4.5))':
     dependencies:
       '@aws-sdk/client-s3': 3.1174.0
     optionalDependencies:

@@ -189,6 +189,7 @@ export function createRegistryMiddleware<E extends Env = Env>(config: RegistryCo
       },
       async checkHealth() {
         if (closing) return false;
+        if (config.checkDatabaseHealth === false) return true;
         try {
           await config.database.db.run("SELECT 1");
           return !closing;

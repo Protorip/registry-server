@@ -56,6 +56,7 @@ export interface RegistryConfig<TContext = Context> {
   authorize: AuthorizerFn<TContext> | Authorizer<TContext>;
   allowPublicModules?: boolean;
   allowedScopes?: string[];
+  checkDatabaseHealth?: boolean;
   upstream?: UpstreamConfig;
   limits?: { maxFileBytes?: number; maxCommitBytes?: number; maxFilesPerCommit?: number };
   logger?: RegistryLogger;
