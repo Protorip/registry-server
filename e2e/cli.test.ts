@@ -325,3 +325,22 @@ test("Buf dep update locks a shared transitive dependency once in a diamond", as
   expect(lock.includes(`name: ${base.module}\n    commit: ${baseCommit}\n`), lock).toBeTruthy();
   await buf(["build"], { cwd });
 });
+
+test.skipIf(!process.env.REGISTRY_TEST_IMAGE)("Docker CLI runs tools and checks server health", async (t) => {
+  const image = process.env.REGISTRY_TEST_IMAGE!;
+  const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
+  const run = (...args: string[]) => docker("run", "--rm", image, ...args);
+  expect(run("tokens", "--name", "operator")).toMatch(/operator:sha256:[a-f0-9]{64}:admin/);
+  run("migrate", "--db", "/tmp/test.db");
+  expect(run("mirror", "--help")).toContain("registry-server mirror");
+  const container = docker("run", "-d", "--rm", "-e", "AUTH_MODE=none", image);
+  t.onTestFinished(() => { docker("stop", container); });
+  await expect.poll(() => {
+    try {
+      docker("exec", container, "/registry/registry-server", "healthcheck");
+      return true;
+    } catch {
+      return false;
+    }
+  }, { timeout: 20_000 }).toBe(true);
+}, 30_000);

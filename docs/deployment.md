@@ -124,15 +124,15 @@ The server applies pending migrations automatically on startup (with zero object
 
 ```sh
 # Against object storage (uses S3_BUCKET / GCS_BUCKET and optional DB_BACKEND, DB_BUCKET, DB_KEY)
-docker run --rm --entrypoint bun \
+docker run --rm \
   -e S3_BUCKET=my-registry \
   -e S3_REGION=us-east-1 \
   -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
-  ghcr.io/protorip/registry-server:latest /registry/dist/tools/migrate.mjs
+  ghcr.io/protorip/registry-server:latest migrate
 
 # Against a local volume (the image sets DB_PATH=/data/registry.db)
-docker run --rm --entrypoint bun -v protorip-registry-data:/data \
-  ghcr.io/protorip/registry-server:latest /registry/dist/tools/migrate.mjs
+docker run --rm -v protorip-registry-data:/data \
+  ghcr.io/protorip/registry-server:latest migrate
 ```
 
 ## Connecting `buf` over HTTPS

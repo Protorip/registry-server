@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { entityKind, fillPlaceholders, type Query } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
@@ -26,13 +26,14 @@ export const defaultDatabaseKey = "_meta/registry.db";
 
 function migrationConfig() {
   const folder = [
-    new URL("../drizzle", import.meta.url),
-    new URL("../../drizzle", import.meta.url),
+    fileURLToPath(new URL("../drizzle", import.meta.url)),
+    fileURLToPath(new URL("../../drizzle", import.meta.url)),
+    join(dirname(process.execPath), "drizzle"),
   ].find((candidate) => existsSync(candidate));
   if (!folder) throw new Error("Registry migration directory not found");
 
   return {
-    migrationsFolder: fileURLToPath(folder),
+    migrationsFolder: folder,
     migrationsTable: "__protorip_registry_migrations",
   };
 }

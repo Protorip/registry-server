@@ -45,11 +45,11 @@ For advanced Puddle tuning (such as custom staleness limits, flush intervals, le
 
 A `read` token can pull modules. A `write` token can also push and manage labels. An `admin` token can also create, update, and delete modules. Tokens default to `admin`. To restrict a token to specific owner names, use a JSON entry with a `scopes` array.
 
-Generate hashed entries with `tokens.mjs`:
+Generate hashed entries with the `tokens` command:
 
 ```sh
-docker run --rm --entrypoint bun ghcr.io/protorip/registry-server:latest \
-  /registry/dist/tools/tokens.mjs --name operator
+docker run --rm ghcr.io/protorip/registry-server:latest \
+  tokens --name operator
 ```
 
 Inline configuration (`TOKENS`):

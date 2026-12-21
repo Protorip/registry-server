@@ -1,6 +1,6 @@
 # Mirroring modules and scopes
 
-Use the mirror tool (`dist/tools/mirror.mjs` or `protorip-registry-mirror`) to copy modules, entire scopes, or `buf.yaml` dependencies (including transitive dependencies on the same source registry) from any BSR-compatible registry into another registry.
+Use the `mirror` Docker command or the `protorip-registry-mirror` CLI to copy modules, entire scopes, or `buf.yaml` dependencies (including transitive dependencies on the same source registry) from any BSR-compatible registry into another registry.
 
 Before downloading files, the tool compares each source commit's digest against the target label's current commit and skips unchanged modules. To resolve allowlisted dependencies on demand instead of seeding them with a CLI job, see [Cached upstream proxying](./upstream-proxying.md).
 
@@ -9,10 +9,10 @@ Before downloading files, the tool compares each source commit's digest against 
 Seed shared dependencies from `protos.rip`, `buf.build`, or another BSR-compatible registry into your server. Pass `--visibility public` if your server sets `ALLOW_PUBLIC_MODULES=true` and you want anonymous reads:
 
 ```sh
-docker run --rm --entrypoint bun \
+docker run --rm \
   -e BUF_TOKEN="${REGISTRY_TOKEN}@registry.example.com" \
   ghcr.io/protorip/registry-server:latest \
-  /registry/dist/tools/mirror.mjs \
+  mirror \
   --from protos.rip/googleapis/googleapis \
   --to https://registry.example.com
 ```
@@ -30,21 +30,21 @@ If you already signed into both registries with `buf registry login`, mount `.ne
 
 ```sh
 # Mirror an entire scope from buf.build to an internal scope, keeping external deps at their original owner/module.
-docker run --rm --entrypoint bun \
+docker run --rm \
   -v ~/.netrc:/netrc:ro \
   -e NETRC=/netrc \
   --user "$(id -u):$(id -g)" \
   ghcr.io/protorip/registry-server:latest \
-  /registry/dist/tools/mirror.mjs \
+  mirror \
   --from buf.build/acme \
   --to https://registry.example.com/internal
 
 # Mirror dependencies listed in buf.yaml and print updated deps: entries.
-docker run --rm --entrypoint bun \
+docker run --rm \
   -v "$PWD/buf.yaml:/work/buf.yaml:ro" \
   -e BUF_TOKEN="${BUF_SOURCE_TOKEN}@buf.build,${REGISTRY_TOKEN}@registry.example.com" \
   ghcr.io/protorip/registry-server:latest \
-  /registry/dist/tools/mirror.mjs \
+  mirror \
   --from-buf-yaml /work/buf.yaml \
   --to https://registry.example.com
 ```
@@ -70,10 +70,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          docker run --rm --entrypoint bun \
+          docker run --rm \
             -e BUF_TOKEN="${{ secrets.REGISTRY_TOKEN }}@registry.example.com" \
             ghcr.io/protorip/registry-server:latest \
-            /registry/dist/tools/mirror.mjs \
+            mirror \
             --to https://registry.example.com \
             protos.rip/googleapis/googleapis \
             protos.rip/bufbuild/protovalidate
