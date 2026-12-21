@@ -25,8 +25,8 @@ docker pull ghcr.io/protorip/registry-server:latest
 ### 2. Generate an operator token
 
 ```sh
-docker run --rm --entrypoint bun ghcr.io/protorip/registry-server:latest \
-  /registry/dist/tools/tokens.mjs --name operator
+docker run --rm ghcr.io/protorip/registry-server:latest \
+  tokens --name operator
 
 # Give the first line (the client secret) to Buf.
 export REGISTRY_TOKEN='<line-1-psr-secret>'
@@ -76,10 +76,10 @@ To push a module, set its `name` in `buf.yaml` to match the registry host (for e
 Enable [cached upstream proxying](./upstream-proxying.md) to proxy and cache allowlisted public modules on demand. For offline or strict-egress environments, seed dependencies explicitly with the bundled mirror tool instead:
 
 ```sh
-docker run --rm --network host --entrypoint bun \
+docker run --rm --network host \
   -e BUF_TOKEN="${REGISTRY_TOKEN}@127.0.0.1:8080" \
   ghcr.io/protorip/registry-server:latest \
-  /registry/dist/tools/mirror.mjs \
+  mirror \
   --from protos.rip/googleapis/googleapis \
   --to http://127.0.0.1:8080
 ```
